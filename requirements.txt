@@ -1,0 +1,10 @@
+# Préparation (votre ordinateur) et entraînement (Jupyter de l'école)
+ultralytics==8.4.177
+easyocr>=1.7
+huggingface_hub>=0.24
+pyarrow>=15
+fsspec>=2024.2
+pandas>=2.0
+matplotlib>=3.8
+opencv-python-headless>=4.9
+pyyaml

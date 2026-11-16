@@ -1,0 +1,112 @@
+# Tableaux nutritionnels canadiens : version scripts Python
+
+GIF-7001 Vision numérique, Université Laval, équipe 11 (Aicha Laribia, Imran Akki).
+
+Même projet que le carnet `projet_final.ipynb`, découpé en scripts Python qui **reprennent là où ils
+s'étaient arrêtés** après une coupure. Deux machines :
+
+| Où | Quoi | Commande |
+|---|---|---|
+| Votre ordinateur | téléchargements, boîtes humaines canadiennes, qualité, séparation. **Aucun entraînement.** | `bash lancer_local.sh` |
+| Votre ordinateur | compression maximale (xz -9e) et envoi sur Hugging Face | (fait par `lancer_local.sh`) |
+| Serveur de l'école (GPU 10 Go) | téléchargement des sources, choix de σ, copies, professeur, pseudo-étiquettes | `telecharger_sources.py`, `preparer.py --phase serveur` |
+| Serveur de l'école | entraînements E1 à E4, ablations, évaluation, figures du rapport | `entrainer.py` |
+
+## Contenu
+
+| Fichier | Rôle |
+|---|---|
+| `config.py` | Tous les réglages, modifiables par variables d'environnement |
+| `preparer.py` | Les 15 étapes de préparation, phase `local` ou `serveur`, saute celles déjà finies |
+| `preparation/eNN_*.py` | Une étape par fichier. L'en-tête de chaque fichier explique quoi et pourquoi |
+| `lancer_local.sh` | Phase locale complète sans surveillance : préparation, compression, envoi |
+| `empaqueter_sources.py` | Compresse les sources en archives .tar.xz (xz -9e), avec manifeste SHA-256 |
+| `publier.py` | Envoie les archives dans un dépôt de données Hugging Face |
+| `telecharger_sources.py` | Serveur : télécharge en parallèle, vérifie, décompresse, adapte les chemins |
+| `entrainer.py` | Serveur : entraînements équitables, résultats, robustesse, ablations, coins, OCR, export |
+| `src/outils.py` | Modèles du cours : DLT, homographie, Lambert, Blinn-Phong, flou, bruit, réduction anti-repliement |
+| `src/recadrages.py` | Boîtes humaines retrouvées à partir des recadrages des bénévoles (corrélation) |
+| `src/donnees.py` | Téléchargements et mesures de qualité |
+| `src/jeux.py` | Écriture des jeux YOLO, copies, tests dégradés (parallèle, avec reprise) |
+| `src/pseudo.py` | Pseudo-étiquettes vérifiées (avec reprise) |
+| `src/entrainement.py` | Entraînement équitable (même nombre d'images par époque), F1, matrice de confusion |
+| `src/pipeline.py` | Coins (Canny, Harris), redressement par DLT, lecture EasyOCR, vérification « est un tableau » |
+| `src/etat.py` | Mécanique de reprise : marqueurs d'étape, écritures atomiques, journal |
+| `EXPLICATIONS.md` | Le pourquoi de chaque étape, et la réponse à chaque commentaire du professeur |
+
+## 1. Sur votre ordinateur
+
+/home est presque plein : tout va sur le disque Seagate.
+
+```bash
+cd ~/Desktop/tableaux-nutritionnels-scripts
+export TRAVAIL=/media/imranakki/Seagate/tableaux_donnees
+export HF_TOKEN=...                                   # jeton avec droit d'ÉCRITURE (voir plus bas)
+export DEPOT_HF=imranakki/tableaux-nutritionnels-sources
+setsid nohup bash lancer_local.sh > $TRAVAIL/lancer_local.log 2>&1 &
+tail -f $TRAVAIL/journal.log                          # suivre (Ctrl+C quitte l'affichage, pas le calcul)
+python preparer.py --liste                            # état des étapes
+```
+
+| Étape locale | Quoi | Durée |
+|---|---|---|
+| 01 | jeux annotés Hugging Face | 10 min |
+| 02 | base Open Food Facts (8 Go, supprimée après) | 10 à 60 min |
+| 03 | boîtes humaines canadiennes : recadrages des bénévoles (environ 790 produits) | 20 min |
+| 04, 05 | qualité (et faux rejets lus par OCR), séparation | 15 min |
+| 11 | 20 000 photos canadiennes non recadrées (environ 5 Go) | 30 à 60 min |
+| 15 | originaux du test, valeurs déclarées | 1 min |
+| compression | xz -9e sur 6 cœurs | 1 à 2 h |
+
+L'OCR des étapes 03 et 04 utilise le GPU pour LIRE du texte. Rien n'est entraîné sur votre ordinateur.
+
+**Coupure ?** Relancez `lancer_local.sh` : chaque partie reprend où elle s'était arrêtée.
+
+**Jeton Hugging Face.** huggingface.co > Settings > Access Tokens > Create new token :
+* ordinateur : type **Write** (ou fine-grained avec « Write access to contents/settings of all repos ») ;
+* serveur : type **Read**, seulement si le dépôt est privé.
+
+Sans jeton d'écriture, `lancer_local.sh` s'arrête après la compression. Envoyez ensuite avec :
+`HF_TOKEN=... python publier.py --depot imranakki/tableaux-nutritionnels-sources`
+
+**Compression.** xz -9e est le niveau le plus fort de LZMA2. Les photos sont déjà en JPEG : on n'y gagne
+qu'environ 2 %. Les tables (csv) se réduisent bien plus.
+
+## 2. Sur le serveur de l'école (GPU 10 Go)
+
+Une seule fois :
+
+```bash
+git clone <ce dépôt> && cd tableaux-nutritionnels-scripts
+pip install -r requirements.txt hf_xet
+export TRAVAIL=~/tableaux_donnees      # disque PERMANENT (pas /tmp ni /var/tmp : vidés au redémarrage)
+export HF_TOKEN=...                    # jeton Read, seulement si le dépôt est privé
+python telecharger_sources.py --depot imranakki/tableaux-nutritionnels-sources
+```
+
+Puis, en tâche de fond (et à relancer tel quel après une coupure) :
+
+```bash
+nohup sh -c "python preparer.py --phase serveur && python entrainer.py" > $TRAVAIL/serveur.log 2>&1 &
+tail -f $TRAVAIL/serveur.log
+```
+
+| Partie serveur | Durée indicative (10 Go) |
+|---|---|
+| 06 réduction, 08 copies, 13 jeu E4, 14 robustesse | 1 h |
+| 07 choix de σ (3 x 20 époques, yolov8s) | 1 à 2 h |
+| 09 professeur (40 époques, yolov8s) | 1 h |
+| 10 et 12 pseudo-étiquettes (OCR de 20 000 photos) | 4 à 8 h |
+| E1 à E4 (yolov8m, 100 époques, lot 8) | 2 à 3 h chacun |
+| 5 ablations | 2 à 3 h chacune |
+| évaluation, coins, OCR, export | 1 h |
+
+Total : environ 30 à 40 h, donc plusieurs sessions : chaque relance reprend où la précédente s'est arrêtée.
+Plus court : `EPOQUES=60` et/ou `ABLATIONS=0`. Mémoire : yolov8m à 1 024 px en lot 8 tient dans 10 Go ;
+en cas de manque de mémoire, `LOT_FINAL=4`.
+
+À la fin : `$TRAVAIL/sortie.zip` (figures, tableaux avec légende, poids `meilleur.pt` pour la démo).
+
+## Essai rapide
+
+`MODE_RAPIDE=1` : petit échantillon, 1 à 2 époques, autre dossier. Vérifie toute la chaîne en 20 à 40 min.

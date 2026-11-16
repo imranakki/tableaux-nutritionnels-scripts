@@ -1,0 +1,8 @@
+donnees/
+donnees_rapide/
+jeu/
+*.pt
+*.zip
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
