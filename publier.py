@@ -8,8 +8,8 @@
 Le dépôt est PRIVÉ par défaut : le serveur aura alors besoin d'un jeton (lecture suffit). Public, aucun jeton
 n'est nécessaire ; la licence des photos Open Food Facts (CC BY-SA) le permet, avec citation (déjà dans README.md).
 
-Reprise : upload_large_folder est fait pour les gros envois. Relancé après une coupure, il n'envoie que ce qui
-manque.
+Reprise : une archive par envoi. Relancé après une coupure, le script saute les archives déjà présentes dans le
+dépôt avec la bonne taille (upload_large_folder n'existe plus dans huggingface_hub 2.x).
 """
 import argparse
 
@@ -27,8 +27,15 @@ def main():
         raise SystemExit("Pas de manifeste : lancez d'abord `python empaqueter_sources.py`.")
     api = HfApi()
     api.create_repo(a.depot, repo_type="dataset", private=not a.public, exist_ok=True)
-    api.upload_large_folder(repo_id=a.depot, repo_type="dataset", folder_path=str(dossier),
-                            allow_patterns=["*.tar.xz", "manifeste_sources.json", "README.md"])
+    deja = {f.path: f.size for f in api.list_repo_tree(a.depot, repo_type="dataset") if hasattr(f, "size")}
+    fichiers = sorted(dossier.glob("*.tar.xz")) + [dossier / "README.md", dossier / "manifeste_sources.json"]
+    for f in fichiers:                                     # manifeste en dernier : le dépôt est complet quand il arrive
+        if f.suffix == ".xz" and deja.get(f.name) == f.stat().st_size:
+            print(f"{f.name} : déjà envoyé", flush=True)
+            continue
+        print(f"{f.name} : envoi ({f.stat().st_size / 1e6:.0f} Mo)", flush=True)
+        api.upload_file(path_or_fileobj=str(f), path_in_repo=f.name, repo_id=a.depot, repo_type="dataset",
+                        commit_message=f"ajout {f.name}")
     print(f"Publié : https://huggingface.co/datasets/{a.depot}")
 
 
