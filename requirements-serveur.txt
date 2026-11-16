@@ -3,6 +3,7 @@
 #   module load gcc opencv
 ultralytics==8.4.177
 easyocr>=1.7
+python-bidi>=0.5        # easyocr importe bidi.get_display, absent de la 0.4 du cluster
 huggingface_hub>=0.24
 pandas>=2.0
 matplotlib>=3.8
