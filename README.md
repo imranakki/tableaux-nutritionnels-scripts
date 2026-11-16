@@ -78,7 +78,8 @@ Une seule fois :
 
 ```bash
 git clone <ce dépôt> && cd tableaux-nutritionnels-scripts
-pip install -r requirements.txt hf_xet
+module load gcc opencv                # Alliance / Calcul Canada : à refaire à chaque session
+pip install -r requirements-serveur.txt hf_xet
 export TRAVAIL=~/tableaux_donnees      # disque PERMANENT (pas /tmp ni /var/tmp : vidés au redémarrage)
 export HF_TOKEN=...                    # jeton Read, seulement si le dépôt est privé
 python telecharger_sources.py --depot imranakki/tableaux-nutritionnels-sources

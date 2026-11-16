@@ -1,0 +1,9 @@
+# Serveur de l'école (Alliance / Calcul Canada) : pas de pyarrow ni fsspec (seules les étapes locales lisent du
+# parquet). OpenCV vient du module du cluster : chargez-le AVANT pip install et avant chaque lancement :
+#   module load gcc opencv
+ultralytics==8.4.177
+easyocr>=1.7
+huggingface_hub>=0.24
+pandas>=2.0
+matplotlib>=3.8
+pyyaml
