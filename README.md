@@ -111,3 +111,20 @@ en cas de manque de mémoire, `LOT_FINAL=4`.
 ## Essai rapide
 
 `MODE_RAPIDE=1` : petit échantillon, 1 à 2 époques, autre dossier. Vérifie toute la chaîne en 20 à 40 min.
+
+## 3. Démonstration en temps réel (webcam, votre ordinateur)
+
+Poids : `modeles/meilleur.pt` (E1, choisi sur la validation), tiré de `sortie.zip` (`poids/meilleur.pt`).
+Le fichier fait 52 Mo et n'est pas dans git : copiez-le dans `modeles/`.
+
+```bash
+pip install ultralytics==8.4.177 easyocr opencv-python
+python demo/calibrer.py                 # une fois : damier 9 x 6, 15 à 20 vues, écrit calibration.npz
+python demo/temps_reel.py               # webcam 0 ; --source video.mp4 ou --source dossier/ ; --cpu sans GPU
+python demo/annoter.py                  # annoter les photos prises avec la touche s
+python demo/evaluer_photos.py           # mAP50, F1 et images par seconde sur vos photos
+```
+
+Chaîne : correction de la distorsion (calibration), YOLO, coins (Canny puis Harris), redressement par notre DLT,
+lecture EasyOCR dans un fil séparé. Touches : o lire, a lecture auto toutes les 2 s, s photo, r vidéo, q quitter.
+Mesuré sur un portable RTX 3060 (6 Go) : 23 images par seconde pour détection + coins + redressement, 1,5 s par lecture OCR.

@@ -6,3 +6,6 @@ jeu/
 __pycache__/
 *.pyc
 .ipynb_checkpoints/
+calibration.npz
+mes_photos/
+demo_*.mp4
