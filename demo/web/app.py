@@ -10,9 +10,13 @@ route à part : la détection continue pendant la lecture.
 
 Le navigateur n'ouvre la webcam que sur http://localhost ou en https : ouvrez la page sur l'ordinateur qui
 fait tourner le serveur.
+
+Hébergement (Docker, Hugging Face Spaces) : `gunicorn "app:creer_app()"`, réglé par variables d'environnement
+(POIDS, CONF, IMGSZ, CPU=1, PHOTOS=0). Voir deploiement/.
 """
 import argparse
 import base64
+import os
 import sys
 import threading
 import time
@@ -28,7 +32,8 @@ from pipeline import extraire_valeurs, lire_redresse, redresser, trouver_coins  
 
 ICI = Path(__file__).resolve().parent
 app = Flask(__name__, static_folder=str(ICI / "static"), static_url_path="/static")
-ETAT = {"modele": None, "nom": None, "conf": 0.6, "imgsz": 1024, "gpu": True, "cartes": None, "cal": None}
+ETAT = {"modele": None, "nom": None, "conf": 0.6, "imgsz": 1024, "gpu": True, "cartes": None, "cal": None,
+        "photos": True, "dossier_modeles": RACINE / "modeles"}
 VERROU_YOLO = threading.Lock()     # Ultralytics n'est pas sûr entre fils : une prédiction à la fois
 VERROU_OCR = threading.Lock()
 
@@ -84,15 +89,15 @@ def accueil():
 
 @app.get("/api/etat")
 def etat():
-    modeles = sorted(p.name for p in (RACINE / "modeles").glob("*.pt"))
+    modeles = sorted(p.name for p in ETAT["dossier_modeles"].glob("*.pt"))
     return jsonify(modele=ETAT["nom"], modeles=modeles, conf=ETAT["conf"], gpu=ETAT["gpu"],
-                   calibration=ETAT["cal"] is not None)
+                   calibration=ETAT["cal"] is not None, photos=ETAT["photos"])
 
 
 @app.post("/api/modele")
 def changer_modele():
     nom = Path((request.get_json(silent=True) or {}).get("nom", "")).name
-    poids = RACINE / "modeles" / nom
+    poids = ETAT["dossier_modeles"] / nom
     if not poids.is_file():
         return jsonify(erreur=f"modèle inconnu : {nom}"), 404
     charger(poids)
@@ -133,7 +138,9 @@ def route_lire():
 
 @app.post("/api/photo")
 def route_photo():
-    """Garde l'image dans mes_photos/images/test (pour annoter.py et evaluer_photos.py)."""
+    """Garde l'image dans mes_photos/images/test (pour annoter.py et evaluer_photos.py). Coupé en ligne."""
+    if not ETAT["photos"]:
+        return jsonify(erreur="photos désactivées sur ce serveur"), 403
     try:
         img = decoder(request.get_data())
     except ValueError as e:
@@ -143,6 +150,28 @@ def route_photo():
     nom = dossier / f"photo_{time.strftime('%Y%m%d_%H%M%S')}_{int(time.time() * 1000) % 1000:03d}.jpg"
     cv2.imwrite(str(nom), img)
     return jsonify(fichier=str(nom.relative_to(RACINE)), total=len(list(dossier.glob("*.jpg"))))
+
+
+def initialiser(poids, conf=0.6, imgsz=1024, cpu=False, calibration=None, photos=True):
+    ETAT.update(conf=conf, imgsz=imgsz, gpu=not cpu, photos=photos, dossier_modeles=Path(poids).resolve().parent)
+    if calibration and Path(calibration).exists():
+        ETAT["cal"] = dict(np.load(calibration))
+        print("Calibration chargée : la distorsion de la webcam sera corrigée", flush=True)
+    print("Chargement du modèle", poids, flush=True)
+    charger(poids)
+
+    def prechauffer_ocr():           # charge EasyOCR en fond : la première lecture ne paie pas le chargement
+        with VERROU_OCR:
+            lire_redresse(np.full((64, 64, 3), 255, np.uint8), ETAT["gpu"])
+    threading.Thread(target=prechauffer_ocr, daemon=True).start()
+
+
+def creer_app():
+    """Point d'entrée de gunicorn : réglages par variables d'environnement."""
+    e = os.environ.get
+    initialiser(e("POIDS", str(RACINE / "modeles/meilleur.pt")), float(e("CONF", "0.6")), int(e("IMGSZ", "1024")),
+                e("CPU", "0") == "1", e("CALIBRATION"), e("PHOTOS", "1") == "1")
+    return app
 
 
 def main():
@@ -155,16 +184,7 @@ def main():
     ap.add_argument("--hote", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8000)
     a = ap.parse_args()
-    ETAT.update(conf=a.conf, imgsz=a.imgsz, gpu=not a.cpu)
-    if Path(a.calibration).exists():
-        ETAT["cal"] = dict(np.load(a.calibration))
-        print(f"Calibration chargée : la distorsion de la webcam sera corrigée")
-    print("Chargement du modèle", a.poids)
-    charger(a.poids)
-    def prechauffer_ocr():           # charge EasyOCR en fond : la première lecture ne paie pas le chargement
-        with VERROU_OCR:
-            lire_redresse(np.full((64, 64, 3), 255, np.uint8), ETAT["gpu"])
-    threading.Thread(target=prechauffer_ocr, daemon=True).start()
+    initialiser(a.poids, a.conf, a.imgsz, a.cpu, a.calibration)
     print(f"Ouvrez http://localhost:{a.port}")
     app.run(host=a.hote, port=a.port, threaded=True)
 

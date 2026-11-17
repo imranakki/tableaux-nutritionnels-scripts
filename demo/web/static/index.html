@@ -126,7 +126,7 @@ const NOMS = [["energy-kcal", "Calories", "kcal"], ["fat", "Lipides", "g"], ["sa
 const $ = id => document.getElementById(id);
 const video = $("video"), photo = $("photo"), dessin = $("dessin"), ctx = dessin.getContext("2d");
 let flux = null, enMarche = false, auto = false, lectureEnCours = false, derniereLecture = 0, dernierRedresse = 0;
-let derniere = null, ips = 0, tPrec = 0;
+let derniere = null, ips = 0, tPrec = 0, photosPermises = true;
 
 function info(t, erreur = false) { $("info").textContent = t; $("info").classList.toggle("erreur", erreur); }
 
@@ -144,6 +144,8 @@ async function chargerEtat() {
   const e = await (await fetch("/api/etat")).json();
   $("modele").innerHTML = e.modeles.map(m => `<option ${m === e.modele ? "selected" : ""}>${m}</option>`).join("");
   $("materiel").textContent = (e.gpu ? "GPU" : "CPU") + (e.calibration ? " · calibrée" : "");
+  if (!e.photos) $("photoBtn").remove();
+  photosPermises = e.photos;
 }
 
 $("modele").addEventListener("change", async ev => {
@@ -229,7 +231,7 @@ async function demarrer() {
   } catch (e) { info("Caméra refusée ou absente : " + e.message, true); return; }
   photo.hidden = true; video.hidden = false; video.srcObject = flux; await video.play();
   enMarche = true; $("vide").hidden = true; $("camera").textContent = "Arrêter la caméra";
-  ["lire", "auto", "photoBtn"].forEach(id => $(id).disabled = false);
+  ["lire", "auto", "photoBtn"].forEach(id => $(id) && ($(id).disabled = false));
   info(""); boucle();
 }
 
@@ -237,7 +239,7 @@ function arreter() {
   enMarche = false; if (flux) flux.getTracks().forEach(t => t.stop()); flux = null;
   video.srcObject = null; ctx.clearRect(0, 0, dessin.width, dessin.height);
   $("camera").textContent = "Démarrer la caméra"; $("vitesse").textContent = "– img/s"; tPrec = 0;
-  ["auto", "photoBtn"].forEach(id => $(id).disabled = true);
+  ["auto", "photoBtn"].forEach(id => $(id) && ($(id).disabled = true));
   if (photo.hidden) { $("vide").hidden = false; $("lire").disabled = true; }
   auto = false; $("auto").setAttribute("aria-pressed", "false");
 }
@@ -262,7 +264,7 @@ document.addEventListener("keydown", ev => {
   const k = ev.key.toLowerCase();
   if (k === "o" && !$("lire").disabled) lire();
   if (k === "a" && !$("auto").disabled) $("auto").click();
-  if (k === "s" && !$("photoBtn").disabled) garderPhoto();
+  if (k === "s" && $("photoBtn") && !$("photoBtn").disabled) garderPhoto();
 });
 window.addEventListener("resize", () => dessiner(derniere));
 afficherValeurs({}); chargerEtat().catch(() => info("Serveur injoignable", true));

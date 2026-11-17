@@ -1,0 +1,5 @@
+ultralytics==8.4.177
+easyocr==1.7.2
+flask>=3.0
+gunicorn>=22
+opencv-python-headless>=4.9
