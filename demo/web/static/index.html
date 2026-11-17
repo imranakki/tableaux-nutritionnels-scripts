@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tableaux nutritionnels</title>
+<style>
+  :root {
+    --fond: #f4f5f2; --carte: #ffffff; --texte: #1c1f1a; --doux: #5d6458; --ligne: #dfe2da;
+    --accent: #1f7a4d; --accent-texte: #ffffff; --boite: #e08a1e; --coins: #1fa35c; --alerte: #b3261e;
+    --ombre: 0 1px 2px rgba(0,0,0,.06), 0 4px 16px rgba(0,0,0,.05);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --fond: #141613; --carte: #1d201b; --texte: #e8ebe4; --doux: #9aa293; --ligne: #30352d;
+            --accent: #3fb57a; --accent-texte: #0d1a12; --ombre: none; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--fond); color: var(--texte);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between;
+           padding: 14px 20px; border-bottom: 1px solid var(--ligne); background: var(--carte); }
+  h1 { font-size: 18px; margin: 0; letter-spacing: -.01em; }
+  h1 small { display: block; font-size: 12px; font-weight: 400; color: var(--doux); }
+  .etat { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; color: var(--doux); }
+  .puce { padding: 3px 10px; border: 1px solid var(--ligne); border-radius: 999px; white-space: nowrap;
+          font-variant-numeric: tabular-nums; }
+  select { font: inherit; color: var(--texte); background: var(--carte); border: 1px solid var(--ligne);
+           border-radius: 8px; padding: 4px 8px; }
+  main { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr); gap: 16px;
+         padding: 16px 20px; max-width: 1500px; margin: 0 auto; align-items: start; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; padding: 12px 16px; } }
+  .carte { background: var(--carte); border: 1px solid var(--ligne); border-radius: 12px; box-shadow: var(--ombre); }
+  .scene { position: relative; overflow: hidden; border-radius: 12px 12px 0 0; background: #000;
+           aspect-ratio: 4 / 3; max-height: 78vh; width: 100%; display: grid; place-items: center; }
+  .scene video, .scene img#photo { position: absolute; inset: 0; width: 100%; height: 100%;
+                                   object-fit: contain; display: block; }
+  .scene video[hidden], .scene img#photo[hidden] { display: none; }
+  .scene canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .vide { position: absolute; color: #c9cec4; text-align: center; padding: 24px; max-width: 420px; }
+  .vide strong { display: block; color: #fff; font-size: 17px; margin-bottom: 6px; }
+  .commandes { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px; border-top: 1px solid var(--ligne); }
+  button, .bouton { font: inherit; font-size: 14px; border: 1px solid var(--ligne); background: var(--carte);
+                    color: var(--texte); border-radius: 8px; padding: 8px 14px; cursor: pointer; min-height: 40px; }
+  button:hover, .bouton:hover { border-color: var(--doux); }
+  button:focus-visible, .bouton:focus-within, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button.principal { background: var(--accent); color: var(--accent-texte); border-color: var(--accent); font-weight: 600; }
+  button[aria-pressed="true"] { background: var(--texte); color: var(--carte); border-color: var(--texte); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  kbd { font: 11px ui-monospace, monospace; border: 1px solid currentColor; border-radius: 4px; padding: 0 4px;
+        opacity: .6; margin-left: 6px; }
+  .bouton input { display: none; }
+  .panneau { display: flex; flex-direction: column; gap: 16px; }
+  .panneau section { padding: 14px 16px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--doux); margin: 0 0 10px; }
+  .redresse { min-height: 160px; display: grid; place-items: center; border: 1px dashed var(--ligne);
+              border-radius: 8px; overflow: hidden; color: var(--doux); font-size: 13px; text-align: center; }
+  .redresse img { width: 100%; max-height: 42vh; object-fit: contain; display: block; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  td { padding: 7px 0; border-bottom: 1px solid var(--ligne); }
+  td.v { text-align: right; font-weight: 600; }
+  td.sous { padding-left: 16px; color: var(--doux); }
+  td.manque { color: var(--doux); font-weight: 400; }
+  .info { font-size: 13px; color: var(--doux); margin: 10px 0 0; min-height: 1.4em; }
+  .info.erreur { color: var(--alerte); }
+  .detail { font-size: 13px; color: var(--doux); }
+  .detail dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; }
+  .detail dd { margin: 0; color: var(--texte); font-variant-numeric: tabular-nums; }
+  footer { max-width: 1500px; margin: 0 auto; padding: 0 20px 20px; font-size: 12px; color: var(--doux); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Tableaux nutritionnels <small>GIF-7001, équipe 11 : YOLO, coins Canny et Harris, redressement DLT, EasyOCR</small></h1>
+  <div class="etat">
+    <label>Modèle <select id="modele" aria-label="Modèle de détection"></select></label>
+    <span class="puce" id="vitesse">– img/s</span>
+    <span class="puce" id="materiel">…</span>
+  </div>
+</header>
+
+<main>
+  <div class="carte">
+    <div class="scene" id="scene">
+      <video id="video" playsinline muted></video>
+      <img id="photo" alt="Photo importée" hidden>
+      <canvas id="dessin"></canvas>
+      <div class="vide" id="vide"><strong>Caméra arrêtée</strong>Démarrez la caméra et montrez le tableau nutritionnel
+        d'un emballage, ou importez une photo.</div>
+    </div>
+    <div class="commandes">
+      <button class="principal" id="camera">Démarrer la caméra</button>
+      <button id="lire" disabled>Lire le tableau<kbd>O</kbd></button>
+      <button id="auto" aria-pressed="false" disabled>Lecture auto<kbd>A</kbd></button>
+      <button id="photoBtn" disabled>Garder la photo<kbd>S</kbd></button>
+      <label class="bouton">Importer une photo<input type="file" id="fichier" accept="image/*"></label>
+    </div>
+  </div>
+
+  <div class="panneau">
+    <section class="carte">
+      <h2>Tableau redressé</h2>
+      <div class="redresse" id="redresse">Aucun tableau détecté</div>
+    </section>
+    <section class="carte">
+      <h2>Valeurs lues</h2>
+      <table><tbody id="valeurs"></tbody></table>
+      <p class="info" id="info" role="status" aria-live="polite"></p>
+    </section>
+    <section class="carte detail">
+      <h2>Détection</h2>
+      <dl>
+        <dt>Confiance</dt><dd id="dConf">–</dd>
+        <dt>Coins</dt><dd id="dCoins">–</dd>
+        <dt>Temps serveur</dt><dd id="dMs">–</dd>
+      </dl>
+    </section>
+  </div>
+</main>
+<footer>Boîte orange : détection YOLO. Contour vert : coins trouvés, envoyés à notre DLT pour redresser le tableau.
+  Les valeurs sont celles lues par l'OCR : vérifiez-les sur l'emballage.</footer>
+
+<script>
+const NOMS = [["energy-kcal", "Calories", "kcal"], ["fat", "Lipides", "g"], ["saturated-fat", "dont saturés", "g", 1],
+  ["carbohydrates", "Glucides", "g"], ["fiber", "Fibres", "g", 1], ["sugars", "Sucres", "g", 1],
+  ["proteins", "Protéines", "g"], ["sodium", "Sodium", "mg"]];
+const $ = id => document.getElementById(id);
+const video = $("video"), photo = $("photo"), dessin = $("dessin"), ctx = dessin.getContext("2d");
+let flux = null, enMarche = false, auto = false, lectureEnCours = false, derniereLecture = 0, dernierRedresse = 0;
+let derniere = null, ips = 0, tPrec = 0;
+
+function info(t, erreur = false) { $("info").textContent = t; $("info").classList.toggle("erreur", erreur); }
+
+function afficherValeurs(v) {
+  $("valeurs").innerHTML = NOMS.map(([cle, nom, unite, sous]) => {
+    let x = v && v[cle];
+    const lu = x !== undefined && x !== null;
+    if (lu && cle === "sodium") x = Math.round(x * 1000);
+    return `<tr><td class="${sous ? "sous" : ""}">${nom}</td>` +
+           `<td class="v ${lu ? "" : "manque"}">${lu ? `${x} ${unite}` : "–"}</td></tr>`;
+  }).join("");
+}
+
+async function chargerEtat() {
+  const e = await (await fetch("/api/etat")).json();
+  $("modele").innerHTML = e.modeles.map(m => `<option ${m === e.modele ? "selected" : ""}>${m}</option>`).join("");
+  $("materiel").textContent = (e.gpu ? "GPU" : "CPU") + (e.calibration ? " · calibrée" : "");
+}
+
+$("modele").addEventListener("change", async ev => {
+  info("Chargement du modèle…");
+  const r = await fetch("/api/modele", {method: "POST", headers: {"Content-Type": "application/json"},
+                                        body: JSON.stringify({nom: ev.target.value})});
+  info(r.ok ? `Modèle ${ev.target.value} chargé` : "Échec du chargement", !r.ok);
+});
+
+function source() { return photo.hidden ? video : photo; }
+
+function capturer(largeurMax = 1280) {
+  const s = source(), w0 = s.videoWidth || s.naturalWidth, h0 = s.videoHeight || s.naturalHeight;
+  const f = Math.min(1, largeurMax / w0), c = document.createElement("canvas");
+  c.width = Math.round(w0 * f); c.height = Math.round(h0 * f);
+  c.getContext("2d").drawImage(s, 0, 0, c.width, c.height);
+  return new Promise(ok => c.toBlob(ok, "image/jpeg", 0.85));
+}
+
+function dessiner(r) {
+  const s = source(), rect = s.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  dessin.width = rect.width * dpr; dessin.height = rect.height * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, rect.width, rect.height);
+  if (!r || !r.detection) return;
+  // l'image est affichée en « contain » : même échelle sur les deux axes, centrée
+  const f = Math.min(rect.width / r.largeur, rect.height / r.hauteur);
+  const ox = (rect.width - r.largeur * f) / 2, oy = (rect.height - r.hauteur * f) / 2;
+  const P = ([x, y]) => [ox + x * f, oy + y * f];
+  const [x0, y0, x1, y1] = r.detection.boite;
+  ctx.lineWidth = 2; ctx.strokeStyle = getComputedStyle(document.body).getPropertyValue("--boite");
+  ctx.strokeRect(...P([x0, y0]), (x1 - x0) * f, (y1 - y0) * f);
+  ctx.lineWidth = 3; ctx.strokeStyle = getComputedStyle(document.body).getPropertyValue("--coins");
+  ctx.beginPath(); r.detection.coins.forEach((p, i) => ctx[i ? "lineTo" : "moveTo"](...P(p))); ctx.closePath(); ctx.stroke();
+  const etiquette = `tableau ${(r.detection.conf * 100).toFixed(0)} %`;
+  const [lx, ly] = P([x0, y0]);
+  ctx.font = "600 13px system-ui, sans-serif";
+  const lw = ctx.measureText(etiquette).width + 12;
+  ctx.fillStyle = "rgba(0,0,0,.7)"; ctx.fillRect(lx, Math.max(0, ly - 22), lw, 20);
+  ctx.fillStyle = "#fff"; ctx.fillText(etiquette, lx + 6, Math.max(14, ly - 7));
+}
+
+function majDetail(r) {
+  const d = r && r.detection;
+  $("dConf").textContent = d ? `${(d.conf * 100).toFixed(0)} %` : "aucun tableau";
+  $("dCoins").textContent = d ? {canny: "Canny (contour fermé)", harris: "Harris (coins forts)", boite: "coins de la boîte"}[d.methode] || d.methode : "–";
+  $("dMs").textContent = r ? `${r.ms} ms` : "–";
+  if (r && r.redresse) { $("redresse").innerHTML = `<img alt="Tableau redressé" src="${r.redresse}">`; dernierRedresse = performance.now(); }
+  else if (!d && performance.now() - dernierRedresse > 1500) $("redresse").textContent = "Aucun tableau détecté";
+}
+
+async function boucle() {
+  if (!enMarche) return;
+  try {
+    const avecImage = performance.now() - dernierRedresse > 400;
+    const r = await (await fetch(`/api/detecter?camera=1&redresse=${avecImage ? 1 : 0}`, {method: "POST", body: await capturer()})).json();
+    if (!enMarche) return;
+    derniere = r; dessiner(r); majDetail(r);
+    const t = performance.now(); if (tPrec) ips = 0.85 * ips + 0.15 * 1000 / (t - tPrec); tPrec = t;
+    $("vitesse").textContent = `${ips.toFixed(1)} img/s`;
+    if (auto && r.detection && !lectureEnCours && t - derniereLecture > 2500) lire();
+  } catch (e) { info("Serveur injoignable : " + e.message, true); await new Promise(ok => setTimeout(ok, 1000)); }
+  requestAnimationFrame(boucle);
+}
+
+async function lire() {
+  if (lectureEnCours || (photo.hidden && !enMarche)) return;
+  lectureEnCours = true; derniereLecture = performance.now(); info("Lecture en cours…");
+  try {
+    const r = await (await fetch(`/api/lire?camera=${photo.hidden ? 1 : 0}`, {method: "POST", body: await capturer(1600)})).json();
+    if (!r.detection) { info("Aucun tableau détecté sur cette image."); return; }
+    if (!photo.hidden) { dessiner(r); }
+    majDetail(r); afficherValeurs(r.valeurs);
+    const n = Object.keys(r.valeurs).length;
+    info(n ? `${n} valeurs lues en ${(r.ms / 1000).toFixed(1)} s` : "Tableau trouvé, mais aucune valeur lisible. Approchez-vous ou évitez les reflets.");
+  } catch (e) { info("Échec de la lecture : " + e.message, true); }
+  finally { lectureEnCours = false; }
+}
+
+async function demarrer() {
+  try {
+    flux = await navigator.mediaDevices.getUserMedia({video: {width: {ideal: 1920}, height: {ideal: 1080}, facingMode: "environment"}, audio: false});
+  } catch (e) { info("Caméra refusée ou absente : " + e.message, true); return; }
+  photo.hidden = true; video.hidden = false; video.srcObject = flux; await video.play();
+  enMarche = true; $("vide").hidden = true; $("camera").textContent = "Arrêter la caméra";
+  ["lire", "auto", "photoBtn"].forEach(id => $(id).disabled = false);
+  info(""); boucle();
+}
+
+function arreter() {
+  enMarche = false; if (flux) flux.getTracks().forEach(t => t.stop()); flux = null;
+  video.srcObject = null; ctx.clearRect(0, 0, dessin.width, dessin.height);
+  $("camera").textContent = "Démarrer la caméra"; $("vitesse").textContent = "– img/s"; tPrec = 0;
+  ["auto", "photoBtn"].forEach(id => $(id).disabled = true);
+  if (photo.hidden) { $("vide").hidden = false; $("lire").disabled = true; }
+  auto = false; $("auto").setAttribute("aria-pressed", "false");
+}
+
+async function garderPhoto() {
+  const r = await (await fetch("/api/photo?camera=1", {method: "POST", body: await capturer(4000)})).json();
+  info(r.fichier ? `Photo gardée : ${r.fichier} (${r.total} au total)` : r.erreur, !r.fichier);
+}
+
+$("camera").onclick = () => enMarche ? arreter() : demarrer();
+$("lire").onclick = lire;
+$("auto").onclick = () => { auto = !auto; $("auto").setAttribute("aria-pressed", String(auto)); };
+$("photoBtn").onclick = garderPhoto;
+$("fichier").onchange = ev => {
+  const f = ev.target.files[0]; if (!f) return;
+  if (enMarche) arreter();
+  photo.onload = () => { $("vide").hidden = true; video.hidden = true; photo.hidden = false; $("lire").disabled = false; lire(); };
+  photo.src = URL.createObjectURL(f); ev.target.value = "";
+};
+document.addEventListener("keydown", ev => {
+  if (ev.target.tagName === "SELECT" || ev.ctrlKey || ev.metaKey) return;
+  const k = ev.key.toLowerCase();
+  if (k === "o" && !$("lire").disabled) lire();
+  if (k === "a" && !$("auto").disabled) $("auto").click();
+  if (k === "s" && !$("photoBtn").disabled) garderPhoto();
+});
+window.addEventListener("resize", () => dessiner(derniere));
+afficherValeurs({}); chargerEtat().catch(() => info("Serveur injoignable", true));
+</script>
+</body>
+</html>

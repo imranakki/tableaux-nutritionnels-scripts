@@ -125,6 +125,18 @@ python demo/annoter.py                  # annoter les photos prises avec la touc
 python demo/evaluer_photos.py           # mAP50, F1 et images par seconde sur vos photos
 ```
 
+Application web (même chaîne, dans le navigateur) :
+
+```bash
+pip install flask
+python demo/web/app.py                  # puis ouvrir http://localhost:8000
+```
+
+La page ouvre la webcam, dessine la boîte YOLO (orange) et les coins (vert) en direct, montre le tableau redressé
+par notre DLT et les valeurs lues par EasyOCR. Boutons : lire (O), lecture auto (A), garder la photo pour
+l'évaluation (S, dans mes_photos/), importer une photo, choix du modèle (E1 ou E3). Le navigateur n'ouvre la
+webcam que sur localhost ou en https : ouvrez la page sur l'ordinateur qui fait tourner le serveur.
+
 Chaîne : correction de la distorsion (calibration), YOLO, coins (Canny puis Harris), redressement par notre DLT,
 lecture EasyOCR dans un fil séparé. Touches : o lire, a lecture auto toutes les 2 s, s photo, r vidéo, q quitter.
 Mesuré sur un portable RTX 3060 (6 Go) : 23 images par seconde pour détection + coins + redressement, 1,5 s par lecture OCR.
