@@ -258,6 +258,12 @@ LIGNES = [
 EXTRAS = [("vitamine a", "Vitamine A", r"vitamin[e]? a"), ("vitamine c", "Vitamine C", r"vitamin[e]? c"),
           ("vitamine d", "Vitamine D", r"vitamin[e]? d"), ("magnesium", "Magnésium", r"magnesium"),
           ("phosphore", "Phosphore", r"phosphor\w*"), ("zinc", "Zinc", r"zinc")]
+# Valeurs quotidiennes canadiennes (Règlement sur les aliments et drogues, 2016) et maximum plausible par portion,
+# dans l'unité imprimée : servent à remettre la virgule que l'OCR perd (« 2.25 mg » lu « 225 mg »).
+VQ = {"lipides": (75, "g"), "fibres": (28, "g"), "sucres": (100, "g"), "sodium": (2300, "mg"),
+      "potassium": (3400, "mg"), "calcium": (1300, "mg"), "fer": (18, "mg")}
+MAXIMUM = {"lipides": 100, "satures": 50, "trans": 10, "glucides": 150, "fibres": 50, "sucres": 150,
+           "proteines": 100, "cholesterol": 500, "sodium": 5000, "potassium": 5000, "calcium": 2000, "fer": 40}
 # ordre de recherche : les sous-lignes d'abord (« saturés » contient souvent « lipides » sur la même ligne)
 _ORDRE = sorted(range(len(LIGNES)), key=lambda i: not LIGNES[i][2])
 _QUANTITE = re.compile(r"(\d+(?:[.,]\d+)?)\s*(kcal|cal|kj|mg|mcg|µg|ug|g|ml)?(?![\d%])", re.I)
@@ -289,6 +295,40 @@ def _quantite(reste, cle):
     return ""
 
 
+def _motifs(cle):
+    return next((m for c, _, _, m in LIGNES if c == cle), None) or [m for c, _, m in EXTRAS if c == cle]
+
+
+def _apres_libelle(texte, cle):
+    """Le texte après le DERNIER libellé de la ligne : « Carbohydrate / Glucides 33 g », où l'OCR lit souvent
+    la barre « / » comme un 1, donne « 33 g » et non « 1 »."""
+    t = sans_accent(texte)
+    fins = [m.end() for motif in _motifs(cle) for m in re.finditer(rf"\b{motif}\b", t)]
+    return t[max(fins):] if fins else t
+
+
+def _remettre_virgule(cle, quantite, vq):
+    """« 225 mg » avec 13 % de VQ pour le fer : 2.25 mg. Garde la lecture si elle est cohérente."""
+    m = re.fullmatch(r"(\d+)\s*(mg|g)?", quantite or "")
+    if not m or len(m.group(1)) < 2 or cle not in MAXIMUM:
+        return quantite
+    chiffres, unite = m.group(1), m.group(2) or ""
+    candidats = [chiffres] + [f"{chiffres[:i]}.{chiffres[i:]}" for i in range(len(chiffres) - 1, 0, -1)]
+    pc = float(vq.split()[0]) if vq else None
+    if pc and cle in VQ and unite == VQ[cle][1]:
+        attendu = pc * VQ[cle][0] / 100                  # quantité que le % annonce
+        ecart = lambda c: abs(float(c) - attendu) / max(attendu, 1e-6)
+        meilleur = min(candidats, key=ecart)
+        if ecart(chiffres) > 0.5 and ecart(meilleur) <= 0.5:
+            return f"{meilleur} {unite}".strip()
+        return quantite
+    if float(chiffres) > MAXIMUM[cle]:
+        plausibles = [c for c in candidats if float(c) <= MAXIMUM[cle]]
+        if plausibles:
+            return f"{plausibles[0]} {unite}".strip()
+    return quantite
+
+
 def lignes_tableau(resultats):
     """Toutes les lignes d'un tableau canadien (portion, calories, 12 nutriments, vitamines lues) avec quantité
     et % de la valeur quotidienne. Une ligne non lue garde des champs vides.
@@ -316,6 +356,8 @@ def lignes_tableau(resultats):
             debut = re.search(r"\d", texte)
             libelle, reste = (texte[:debut.start()], texte[debut.start():]) if debut else (texte, "")
             ligne = _cle_ligne(libelle) if libelle.strip(" :.-/|_") else None
+            if ligne is None and debut:              # « 1 Glucides 33 g » : un chiffre parasite avant le libellé
+                ligne = _cle_ligne(texte)
             if ligne is None:
                 if derniere and not libelle.strip(" :.-/|_") and reste:      # nombres seuls : ligne d'au-dessus
                     d = trouvees[derniere]
@@ -331,10 +373,13 @@ def lignes_tableau(resultats):
                 m = re.search(r"(?i)(?:serving size|serving|portion|pour)\s*(.*?\))", texte)
                 quantite = re.sub(r"(\d)\s*9\)", r"\1 g)", m.group(1) if m else reste).strip(" :")
             else:
+                reste = _apres_libelle(texte, cle)
                 quantite = _quantite(reste, cle)
             pc = _POURCENT.findall(reste)
             trouvees[cle] = {"cle": cle, "nom": nom, "sous": sous, "quantite": quantite,
                              "vq": f"{pc[-1]} %" if pc else ""}
+    for d in trouvees.values():
+        d["quantite"] = _remettre_virgule(d["cle"], d["quantite"], d["vq"])
     lignes = [trouvees.get(cle, {"cle": cle, "nom": nom, "sous": sous, "quantite": "", "vq": ""})
               for cle, nom, sous, _ in LIGNES]
     return lignes + [trouvees[cle] for cle, _, _ in EXTRAS if cle in trouvees]
