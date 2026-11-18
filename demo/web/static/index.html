@@ -111,6 +111,7 @@
       <button class="principal" id="camera">Démarrer la caméra</button>
       <button id="lire" disabled>Lire le tableau<kbd>O</kbd></button>
       <button id="auto" aria-pressed="false" disabled>Lecture auto<kbd>A</kbd></button>
+      <button id="snap" disabled>Prendre une photo<kbd>P</kbd></button>
       <button id="photoBtn" disabled>Garder la photo<kbd>S</kbd></button>
       <label class="bouton">Importer une photo<input type="file" id="fichier" accept="image/*"></label>
       <button id="telBtn">Utiliser mon téléphone</button>
@@ -209,12 +210,12 @@ $("modele").addEventListener("change", async ev => {
 
 function source() { return photo.hidden ? video : photo; }
 
-function capturer(largeurMax = 1280) {
+function capturer(largeurMax = 1280, qualite = 0.85) {
   const s = source(), w0 = s.videoWidth || s.naturalWidth, h0 = s.videoHeight || s.naturalHeight;
   const f = Math.min(1, largeurMax / w0), c = document.createElement("canvas");
   c.width = Math.round(w0 * f); c.height = Math.round(h0 * f);
   c.getContext("2d").drawImage(s, 0, 0, c.width, c.height);
-  return new Promise(ok => c.toBlob(ok, "image/jpeg", 0.85));
+  return new Promise(ok => c.toBlob(ok, "image/jpeg", qualite));
 }
 
 function dessiner(r) {
@@ -262,19 +263,25 @@ function majDetail(r) {
   }
 }
 
+let numero = 0, dernierAffiche = 0;
+
+// Deux images en route à la fois : pendant que l'une revient, l'autre est déjà traitée par le serveur.
 async function boucle() {
-  if (!enMarche) return;
-  try {
-    const avecImage = performance.now() - dernierRedresse > 400;
-    const r = await (await fetch(avecSession(`/api/detecter?camera=1&redresse=${avecImage ? 1 : 0}`), {method: "POST", body: await capturer()})).json();
-    if (!enMarche) return;
-    derniere = r; dessiner(r); majDetail(r);
-    const t = performance.now(); if (tPrec) ips = 0.85 * ips + 0.15 * 1000 / (t - tPrec); tPrec = t;
-    $("vitesse").textContent = `${ips.toFixed(1)} img/s`;
-    if (r.lire && !lectureEnCours) lire();
-    if (auto && r.detections.length && !lectureEnCours && t - derniereLecture > 2500) lire();
-  } catch (e) { info("Serveur injoignable : " + e.message, true); await new Promise(ok => setTimeout(ok, 1000)); }
-  requestAnimationFrame(boucle);
+  while (enMarche) {
+    const n = ++numero;
+    try {
+      const avecImage = performance.now() - dernierRedresse > 400;
+      const corps = await capturer(960, 0.75);
+      const r = await (await fetch(avecSession(`/api/detecter?camera=1&redresse=${avecImage ? 1 : 0}`), {method: "POST", body: corps})).json();
+      if (!enMarche) return;
+      if (r.lire && !lectureEnCours) lire();
+      if (n < dernierAffiche) continue;            // une réponse plus récente est déjà affichée
+      dernierAffiche = n; derniere = r; dessiner(r); majDetail(r);
+      const t = performance.now(); if (tPrec) ips = 0.85 * ips + 0.15 * 1000 / (t - tPrec); tPrec = t;
+      $("vitesse").textContent = `${ips.toFixed(1)} img/s`;
+      if (auto && r.detections.length && !lectureEnCours && t - derniereLecture > 2500) lire();
+    } catch (e) { info("Serveur injoignable : " + e.message, true); await new Promise(ok => setTimeout(ok, 1000)); }
+  }
 }
 
 async function lire() {
@@ -300,15 +307,15 @@ async function demarrer() {
   } catch (e) { info("Caméra refusée ou absente : " + e.message, true); return; }
   photo.hidden = true; video.hidden = false; video.srcObject = flux; await video.play();
   enMarche = true; $("vide").hidden = true; $("camera").textContent = "Arrêter la caméra";
-  ["lire", "auto", "photoBtn"].forEach(id => $(id) && ($(id).disabled = false));
-  info(""); boucle();
+  ["lire", "auto", "snap", "photoBtn"].forEach(id => $(id) && ($(id).disabled = false));
+  info(""); boucle(); boucle();
 }
 
 function arreter() {
   enMarche = false; if (flux) flux.getTracks().forEach(t => t.stop()); flux = null;
   video.srcObject = null; ctx.clearRect(0, 0, dessin.width, dessin.height);
-  $("camera").textContent = "Démarrer la caméra"; $("vitesse").textContent = "– img/s"; tPrec = 0;
-  ["auto", "photoBtn"].forEach(id => $(id) && ($(id).disabled = true));
+  $("camera").textContent = "Démarrer la caméra"; numero = dernierAffiche = 0; $("vitesse").textContent = "– img/s"; tPrec = 0;
+  ["auto", "snap", "photoBtn"].forEach(id => $(id) && ($(id).disabled = true));
   if (photo.hidden) { $("vide").hidden = false; $("lire").disabled = true; }
   auto = false; $("auto").setAttribute("aria-pressed", "false");
 }
@@ -316,6 +323,20 @@ function arreter() {
 async function garderPhoto() {
   const r = await (await fetch("/api/photo?camera=1", {method: "POST", body: await capturer(4000)})).json();
   info(r.fichier ? `Photo gardée : ${r.fichier} (${r.total} au total)` : r.erreur, !r.fichier);
+}
+
+// Prendre une photo : fige l'image de la caméra en pleine résolution et la lit
+async function prendrePhoto() {
+  if (ecranPC) { figerTelephone(); return; }
+  if (!enMarche) return;
+  const blob = await capturer(4000, 0.92);
+  arreter(); montrerPhoto(URL.createObjectURL(blob));
+  $("camera").textContent = "Reprendre la caméra";
+}
+
+function montrerPhoto(url) {
+  photo.onload = () => { $("vide").hidden = true; video.hidden = true; photo.hidden = false; $("lire").disabled = false; lire(); };
+  photo.src = url;
 }
 
 // ---- PC : afficher les images du téléphone
@@ -328,12 +349,12 @@ async function relierTelephone() {
   if (ecranPC) { delierTelephone(); return; }
   if (enMarche) arreter();
   const code = nouveauCode(), lien = `${location.origin}${location.pathname}?session=${code}`;
-  ecranPC = {code, n: -1, nl: -1, auto: 0};
+  ecranPC = {code, n: -1, nl: -1, fige: false};
   $("qr").src = `/api/qr?texte=${encodeURIComponent(lien)}`;
   $("telCode").textContent = code; $("telLien").href = lien; $("telLien").textContent = lien;
   $("telPanneau").hidden = false; $("telBtn").textContent = "Délier le téléphone";
   $("telBtn").setAttribute("aria-pressed", "true");
-  ["lire", "auto"].forEach(id => $(id).disabled = false);
+  ["lire", "auto", "snap"].forEach(id => $(id).disabled = false);
   $("camera").disabled = true; $("vide").querySelector("strong").textContent = "En attente du téléphone";
   if (["localhost", "127.0.0.1"].includes(location.hostname))
     info("Le téléphone ne peut pas joindre localhost : utilisez l'adresse https du site hébergé.", true);
@@ -346,7 +367,15 @@ function delierTelephone() {
   $("vide").querySelector("strong").textContent = "Caméra arrêtée";
   if (photo.hidden || !photo.src.startsWith("data:")) return;
   photo.hidden = true; photo.removeAttribute("src"); $("vide").hidden = false; dessiner(null);
-  ["lire", "auto"].forEach(id => $(id).disabled = true);
+  ["lire", "auto", "snap"].forEach(id => $(id).disabled = true);
+  ecranPC && (ecranPC.fige = false); $("snap").innerHTML = "Prendre une photo<kbd>P</kbd>";
+}
+
+function figerTelephone() {
+  const e = ecranPC;
+  if (e.fige) { e.fige = false; $("snap").innerHTML = "Prendre une photo<kbd>P</kbd>"; info("Retour au direct"); return; }
+  e.fige = true; $("snap").innerHTML = "Reprendre le direct<kbd>P</kbd>"; demanderLecture();
+  info("Photo demandée au téléphone…");
 }
 
 async function ecouterTelephone() {
@@ -356,7 +385,7 @@ async function ecouterTelephone() {
     if (ecranPC !== e) return;
     $("telPastille").classList.toggle("ok", r.connecte);
     $("telEtat").textContent = r.connecte ? "Téléphone relié" : (r.n > 0 ? "Téléphone en pause" : "En attente du téléphone…");
-    if (r.image) {
+    if (r.image && !e.fige) {
       e.n = r.n; derniere = r.resultat;
       photo.onload = () => { dessiner(derniere); };
       photo.src = r.image; photo.hidden = false; video.hidden = true; $("vide").hidden = true;
@@ -367,9 +396,14 @@ async function ecouterTelephone() {
     }
     if (r.lecture && e.nl !== r.nl) {
       e.nl = r.nl; afficherLecture(r.lecture);
+      if (e.fige && r.lecture.image) {         // photo figée : l'image lue, avec ses boîtes
+        e.n = r.n; derniere = r.lecture;
+        photo.onload = () => dessiner(derniere); photo.src = r.lecture.image;
+        photo.hidden = false; video.hidden = true; $("vide").hidden = true; majDetail(r.lecture);
+      }
     }
   } catch (err) { info("Serveur injoignable : " + err.message, true); }
-  setTimeout(ecouterTelephone, 150);
+  setTimeout(ecouterTelephone, 100);
 }
 
 async function demanderLecture() {
@@ -396,18 +430,19 @@ $("camera").onclick = () => enMarche ? arreter() : demarrer();
 $("lire").onclick = lire;
 $("auto").onclick = () => { auto = !auto; $("auto").setAttribute("aria-pressed", String(auto)); };
 $("photoBtn").onclick = garderPhoto;
+$("snap").onclick = prendrePhoto;
 $("fichier").onchange = ev => {
   const f = ev.target.files[0]; if (!f) return;
   if (enMarche) arreter();
   if (ecranPC) delierTelephone();
-  photo.onload = () => { $("vide").hidden = true; video.hidden = true; photo.hidden = false; $("lire").disabled = false; lire(); };
-  photo.src = URL.createObjectURL(f); ev.target.value = "";
+  montrerPhoto(URL.createObjectURL(f)); ev.target.value = "";
 };
 document.addEventListener("keydown", ev => {
   if (ev.target.tagName === "SELECT" || ev.ctrlKey || ev.metaKey) return;
   const k = ev.key.toLowerCase();
   if (k === "o" && !$("lire").disabled) lire();
   if (k === "a" && !$("auto").disabled) $("auto").click();
+  if (k === "p" && !$("snap").disabled) prendrePhoto();
   if (k === "s" && $("photoBtn") && !$("photoBtn").disabled) garderPhoto();
 });
 window.addEventListener("resize", () => dessiner(derniere));

@@ -79,7 +79,8 @@ def detecter(img):
     Rend la liste des détections et la liste des images redressées (vides si aucun tableau)."""
     with VERROU_YOLO:
         r = ETAT["modele"].predict(img, imgsz=ETAT["imgsz"], conf=ETAT["conf"], verbose=False,
-                                   max_det=MAX_TABLEAUX, device=None if ETAT["gpu"] else "cpu")[0]
+                                   max_det=MAX_TABLEAUX, half=ETAT["gpu"],      # demi-précision : plus rapide sur GPU
+                                   device=None if ETAT["gpu"] else "cpu")[0]
     dets, redresses = [], []
     for i in r.boxes.conf.argsort(descending=True).tolist():
         boite = r.boxes.xyxy[i].cpu().numpy()
@@ -169,8 +170,8 @@ def route_lire():
                    ms=round((time.perf_counter() - t) * 1000))
     s = session()
     if s is not None:
-        with VERROU_SESSIONS:
-            s.update(t=time.time(), lecture=reponse, nl=s["nl"] + 1)
+        with VERROU_SESSIONS:            # l'image lue part aussi vers le PC (photo figée)
+            s.update(t=time.time(), lecture=dict(reponse, image=en_jpeg(img, 1280)), nl=s["nl"] + 1)
     return jsonify(reponse)
 
 

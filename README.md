@@ -134,7 +134,7 @@ python demo/web/app.py                  # puis ouvrir http://localhost:8000
 
 La page ouvre la webcam, dessine la boîte YOLO (orange) et les coins (vert) en direct, montre le tableau redressé
 par notre DLT et les valeurs lues par EasyOCR. Boutons : lire (O), lecture auto (A), garder la photo pour
-l'évaluation (S, dans mes_photos/), importer une photo, choix du modèle (E1 ou E3). Jusqu'à 6 tableaux par image : chacun
+l'évaluation (S, dans mes_photos/), prendre une photo (P : fige la caméra et lit l'image en pleine résolution), importer une photo, choix du modèle (E1 ou E3). Jusqu'à 6 tableaux par image : chacun
 est numéroté, redressé et lu. La lecture montre toutes les lignes d'un tableau canadien (portion, calories,
 12 nutriments, vitamines lues) avec quantité et % de la valeur quotidienne.
 
