@@ -4,3 +4,4 @@ flask>=3.0
 gunicorn>=22
 opencv-python-headless>=4.9
 segno>=1.6
+huggingface_hub>=0.30

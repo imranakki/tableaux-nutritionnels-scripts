@@ -72,6 +72,10 @@
   .tel a { color: var(--accent); word-break: break-all; font-size: 12px; }
   .pastille { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--doux); margin-right: 6px; }
   .pastille.ok { background: var(--coins); }
+  .rec { display: none; color: #fff; background: var(--alerte); border-radius: 999px; padding: 3px 10px;
+         font-size: 13px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .rec.actif { display: inline-block; }
+  .avis { font-size: 12px; color: var(--doux); padding: 0 12px 12px; margin: 0; }
   .bandeau { background: var(--accent); color: var(--accent-texte); padding: 8px 20px; font-size: 14px; font-weight: 600; }
   @media (max-width: 520px) { .tel { grid-template-columns: 1fr; justify-items: center; text-align: center; } }
   table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
@@ -93,6 +97,7 @@
   <div class="etat">
     <label>Modèle <select id="modele" aria-label="Modèle de détection"></select></label>
     <span class="puce" id="vitesse">– img/s</span>
+    <span class="rec" id="rec" role="status">● Enregistrement</span>
     <span class="puce" id="materiel">…</span>
   </div>
 </header>
@@ -116,6 +121,8 @@
       <label class="bouton">Importer une photo<input type="file" id="fichier" accept="image/*"></label>
       <button id="telBtn">Utiliser mon téléphone</button>
     </div>
+    <p class="avis" id="avis" hidden>Quand la caméra tourne, 2 images par seconde sont enregistrées, avec les boîtes
+      détectées, pour constituer le jeu de données du projet. Ne filmez ni visages ni informations personnelles.</p>
   </div>
 
   <div class="panneau">
@@ -169,7 +176,7 @@ let derniere = null, ips = 0, tPrec = 0, photosPermises = true;
 // Téléphone relié : ?session=CODE dans l'adresse = ce navigateur est la caméra ; sinon, le PC peut afficher un code QR
 const SESSION_TEL = (new URLSearchParams(location.search).get("session") || "").replace(/[^A-Za-z0-9]/g, "");
 const avecSession = url => SESSION_TEL ? `${url}&session=${SESSION_TEL}` : url;
-let ecranPC = null;      // {code, n, nl, actif} quand le PC affiche les images du téléphone
+let ecranPC = null, collecteActive = false, nbCollecte = 0, minuterieCollecte = null;      // {code, n, nl, actif} quand le PC affiche les images du téléphone
 
 function info(t, erreur = false) { $("info").textContent = t; $("info").classList.toggle("erreur", erreur); }
 
@@ -198,7 +205,11 @@ async function chargerEtat() {
   $("modele").innerHTML = e.modeles.map(m => `<option ${m === e.modele ? "selected" : ""}>${m}</option>`).join("");
   $("materiel").textContent = (e.gpu ? "GPU" : "CPU") + (e.calibration ? " · calibrée" : "");
   if (!e.photos) $("photoBtn").remove();
-  photosPermises = e.photos;
+  photosPermises = e.photos; collecteActive = e.collecte;
+  if (e.collecte) {
+    $("avis").hidden = false;
+    $("vide").insertAdjacentHTML("beforeend", "<br><br>Les images de la caméra sont enregistrées pour le jeu de données du projet.");
+  }
 }
 
 $("modele").addEventListener("change", async ev => {
@@ -308,11 +319,11 @@ async function demarrer() {
   photo.hidden = true; video.hidden = false; video.srcObject = flux; await video.play();
   enMarche = true; $("vide").hidden = true; $("camera").textContent = "Arrêter la caméra";
   ["lire", "auto", "snap", "photoBtn"].forEach(id => $(id) && ($(id).disabled = false));
-  info(""); boucle(); boucle();
+  info(""); boucle(); boucle(); demarrerCollecte();
 }
 
 function arreter() {
-  enMarche = false; if (flux) flux.getTracks().forEach(t => t.stop()); flux = null;
+  enMarche = false; arreterCollecte(); if (flux) flux.getTracks().forEach(t => t.stop()); flux = null;
   video.srcObject = null; ctx.clearRect(0, 0, dessin.width, dessin.height);
   $("camera").textContent = "Démarrer la caméra"; numero = dernierAffiche = 0; $("vitesse").textContent = "– img/s"; tPrec = 0;
   ["auto", "snap", "photoBtn"].forEach(id => $(id) && ($(id).disabled = true));
@@ -323,6 +334,23 @@ function arreter() {
 async function garderPhoto() {
   const r = await (await fetch("/api/photo?camera=1", {method: "POST", body: await capturer(4000)})).json();
   info(r.fichier ? `Photo gardée : ${r.fichier} (${r.total} au total)` : r.erreur, !r.fichier);
+}
+
+// Collecte : tant que la caméra tourne, 2 images par seconde en pleine résolution partent vers le serveur
+function demarrerCollecte() {
+  if (!collecteActive || minuterieCollecte) return;
+  $("rec").classList.add("actif");
+  minuterieCollecte = setInterval(async () => {
+    if (!enMarche) return;
+    try {
+      const r = await (await fetch(avecSession("/api/collecte?camera=1"), {method: "POST", body: await capturer(1920, 0.9)})).json();
+      if (r.garde) $("rec").textContent = `● Enregistrement · ${++nbCollecte}`;
+    } catch (e) { /* la détection continue même si un envoi échoue */ }
+  }, 500);
+}
+
+function arreterCollecte() {
+  clearInterval(minuterieCollecte); minuterieCollecte = null; $("rec").classList.remove("actif");
 }
 
 // Prendre une photo : fige l'image de la caméra en pleine résolution et la lit

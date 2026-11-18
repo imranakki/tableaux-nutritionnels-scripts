@@ -16,5 +16,6 @@ Projet GIF-7001 Vision numérique (Université Laval, équipe 11). Montrez le ta
 emballage à la webcam, ou importez une photo : YOLOv8m trouve le tableau, Canny et Harris trouvent ses coins,
 notre DLT le redresse, EasyOCR lit les valeurs.
 
-Les images passent par le serveur le temps de l'analyse. Rien n'est enregistré.
+Quand la caméra tourne, 2 images par seconde sont enregistrées avec les boîtes détectées, pour constituer le
+jeu de données du projet (imranakki/tableaux-nutritionnels-photos). Les photos importées ne sont pas enregistrées.
 Code : https://github.com/imranakki/tableaux-nutritionnels-scripts
