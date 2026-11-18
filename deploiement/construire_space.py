@@ -23,6 +23,8 @@ def main():
     p.add_argument("--publier", action="store_true")
     p.add_argument("--depot", default="imranakki/tableaux-nutritionnels")
     p.add_argument("--prive", action="store_true", help="Space privé : seuls vous (connecté) y avez accès")
+    p.add_argument("--materiel", default="t4-small", help="matériel du Space (cpu-basic, t4-small, l4x1...)")
+    p.add_argument("--veille", type=int, default=900, help="secondes sans visiteur avant la mise en veille")
     a = p.parse_args()
 
     sortie = ICI / "space"
@@ -44,6 +46,8 @@ def main():
         api.create_repo(a.depot, repo_type="space", space_sdk="docker", private=a.prive, exist_ok=True)
         api.upload_folder(repo_id=a.depot, repo_type="space", folder_path=str(sortie),
                           commit_message="Application web : détection et lecture des tableaux nutritionnels")
+        api.request_space_hardware(a.depot, a.materiel, sleep_time=a.veille)
+        print(f"Matériel : {a.materiel}, veille après {a.veille} s sans visiteur")
         print(f"Publié : https://huggingface.co/spaces/{a.depot}")
         print(f"Adresse directe : https://{a.depot.replace('/', '-').replace('_', '-').lower()}.hf.space")
 

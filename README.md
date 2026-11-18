@@ -140,3 +140,8 @@ webcam que sur localhost ou en https : ouvrez la page sur l'ordinateur qui fait 
 Chaîne : correction de la distorsion (calibration), YOLO, coins (Canny puis Harris), redressement par notre DLT,
 lecture EasyOCR dans un fil séparé. Touches : o lire, a lecture auto toutes les 2 s, s photo, r vidéo, q quitter.
 Mesuré sur un portable RTX 3060 (6 Go) : 23 images par seconde pour détection + coins + redressement, 1,5 s par lecture OCR.
+
+En ligne (Hugging Face Space, GPU T4, veille après 15 min sans visiteur) :
+https://imranakki-tableaux-nutritionnels.hf.space . Mesuré : détection + coins 0,16 s sur le serveur
+(0,35 s aller-retour), lecture OCR 1 s. Republier : `python deploiement/construire_space.py --publier`.
+Version CPU sur Google Cloud Run : `bash deploiement/deployer_cloud_run.sh`.
