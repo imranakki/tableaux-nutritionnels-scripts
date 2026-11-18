@@ -13,14 +13,9 @@ fait tourner le serveur.
 
 Hébergement (Docker, Hugging Face Spaces) : `gunicorn "app:creer_app()"`, réglé par variables d'environnement
 (POIDS, CONF, IMGSZ, CPU=1, PHOTOS=0). Voir deploiement/.
-
-Collecte : tant qu'une caméra tourne, la page envoie 2 images par seconde à /api/collecte. Le serveur les garde
-avec les boîtes YOLO (étiquettes YOLO à corriger avec annoter.py). En local : dans mes_photos/. En ligne, avec
-DEPOT_PHOTOS et HF_TOKEN (jeton d'écriture limité à ce dépôt) : envoyées toutes les 2 min dans ce dépôt de données.
 """
 import argparse
 import base64
-import json
 import os
 import re
 import sys
@@ -47,9 +42,6 @@ VERROU_OCR = threading.Lock()
 SESSIONS = {}
 VERROU_SESSIONS = threading.Lock()
 CODE_SESSION = re.compile(r"^[A-Za-z0-9]{6,16}$")
-COLLECTE = {"dossier": None, "planif": None, "jour": "", "nb_jour": 0, "derniere": {}}
-MAX_COLLECTE_JOUR = int(os.environ.get("MAX_COLLECTE_JOUR", "5000"))
-VERROU_COLLECTE = threading.Lock()
 MAX_TABLEAUX = 6                   # au-delà, la lecture devient trop longue (environ 1 s par tableau sur GPU)
 
 
@@ -126,7 +118,7 @@ def accueil():
 def etat():
     modeles = sorted(p.name for p in ETAT["dossier_modeles"].glob("*.pt"))
     return jsonify(modele=ETAT["nom"], modeles=modeles, conf=ETAT["conf"], gpu=ETAT["gpu"],
-                   calibration=ETAT["cal"] is not None, photos=ETAT["photos"], collecte=COLLECTE["dossier"] is not None)
+                   calibration=ETAT["cal"] is not None, photos=ETAT["photos"])
 
 
 @app.post("/api/modele")
@@ -224,63 +216,6 @@ def route_qr():
     return Response(tampon.getvalue(), mimetype="image/svg+xml")
 
 
-@app.post("/api/collecte")
-def route_collecte():
-    """Garde une image de la caméra et ses boîtes YOLO (images/test, labels/test, metadonnees.jsonl)."""
-    if COLLECTE["dossier"] is None:
-        return jsonify(erreur="collecte désactivée"), 403
-    client = (request.headers.get("X-Forwarded-For") or request.remote_addr or "").split(",")[0].strip()
-    maintenant = time.time()
-    with VERROU_COLLECTE:              # au plus 2 images par seconde par visiteur, MAX_COLLECTE_JOUR par jour
-        jour = time.strftime("%Y-%m-%d")
-        if COLLECTE["jour"] != jour:
-            COLLECTE.update(jour=jour, nb_jour=0, derniere={})
-        if COLLECTE["nb_jour"] >= MAX_COLLECTE_JOUR or maintenant - COLLECTE["derniere"].get(client, 0) < 0.4:
-            return jsonify(garde=False)
-        COLLECTE["derniere"][client] = maintenant
-        COLLECTE["nb_jour"] += 1
-    try:
-        img = decoder(request.get_data())
-    except ValueError as e:
-        return jsonify(erreur=str(e)), 400
-    with VERROU_YOLO:
-        r = ETAT["modele"].predict(img, imgsz=ETAT["imgsz"], conf=ETAT["conf"], verbose=False, max_det=MAX_TABLEAUX,
-                                   half=ETAT["gpu"], device=None if ETAT["gpu"] else "cpu")[0]
-    h, w = img.shape[:2]
-    etiquettes = [f"0 {(x0 + x1) / 2 / w:.6f} {(y0 + y1) / 2 / h:.6f} {(x1 - x0) / w:.6f} {(y1 - y0) / h:.6f}"
-                  for x0, y0, x1, y1 in r.boxes.xyxy.cpu().numpy().tolist()]
-    nom = f"{time.strftime('%Y%m%d_%H%M%S')}_{int(maintenant * 1000) % 1000:03d}_{os.urandom(2).hex()}"
-    racine = COLLECTE["dossier"]
-    verrou = COLLECTE["planif"].lock if COLLECTE["planif"] else threading.Lock()
-    with verrou:                       # pas d'envoi d'un fichier à moitié écrit
-        cv2.imwrite(str(racine / "images/test" / f"{nom}.jpg"), img, [cv2.IMWRITE_JPEG_QUALITY, 90])
-        (racine / "labels/test" / f"{nom}.txt").write_text("".join(e + "\n" for e in etiquettes))
-        with open(racine / "metadonnees.jsonl", "a") as f:
-            f.write(json.dumps({"fichier": f"images/test/{nom}.jpg", "largeur": w, "hauteur": h,
-                                "conf": [round(float(c), 3) for c in r.boxes.conf.tolist()], "modele": ETAT["nom"],
-                                "source": "telephone" if request.args.get("session") else "camera"}) + "\n")
-    return jsonify(garde=True, tableaux=len(etiquettes))
-
-
-def preparer_collecte():
-    """Local : mes_photos/. En ligne (DEPOT_PHOTOS et HF_TOKEN) : dossier temporaire envoyé toutes les 2 min."""
-    depot, jeton = os.environ.get("DEPOT_PHOTOS"), os.environ.get("HF_TOKEN")
-    if depot and jeton:
-        from huggingface_hub import CommitScheduler
-        dossier = Path("/tmp/collecte")
-        for sous in ("images/test", "labels/test"):
-            (dossier / sous).mkdir(parents=True, exist_ok=True)
-        COLLECTE["planif"] = CommitScheduler(repo_id=depot, repo_type="dataset", folder_path=dossier, every=2,
-                                             private=True, token=jeton)
-        COLLECTE["dossier"] = dossier
-        print("Collecte : envoi vers le dépôt", depot, flush=True)
-    elif ETAT["photos"]:
-        dossier = RACINE / "mes_photos"
-        for sous in ("images/test", "labels/test"):
-            (dossier / sous).mkdir(parents=True, exist_ok=True)
-        COLLECTE["dossier"] = dossier
-
-
 @app.post("/api/photo")
 def route_photo():
     """Garde l'image dans mes_photos/images/test (pour annoter.py et evaluer_photos.py). Coupé en ligne."""
@@ -304,7 +239,6 @@ def initialiser(poids, conf=0.6, imgsz=1024, cpu=False, calibration=None, photos
         print("Calibration chargée : la distorsion de la webcam sera corrigée", flush=True)
     print("Chargement du modèle", poids, flush=True)
     charger(poids)
-    preparer_collecte()
 
     def prechauffer_ocr():           # charge EasyOCR en fond : la première lecture ne paie pas le chargement
         with VERROU_OCR:

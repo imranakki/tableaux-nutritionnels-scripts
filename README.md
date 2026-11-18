@@ -151,8 +151,3 @@ En ligne (Hugging Face Space, GPU T4, veille après 15 min sans visiteur) :
 https://imranakki-tableaux-nutritionnels.hf.space . Mesuré : détection + coins 0,16 s sur le serveur
 (0,35 s aller-retour), lecture OCR 1 s. Republier : `python deploiement/construire_space.py --publier`.
 Version CPU sur Google Cloud Run : `bash deploiement/deployer_cloud_run.sh`.
-
-Collecte d'images : quand une caméra tourne (webcam ou téléphone), la page envoie 2 images par seconde en pleine
-résolution. Le serveur les garde avec les boîtes YOLO (images/test, labels/test, metadonnees.jsonl), au plus
-5 000 par jour. En local : dans mes_photos/. En ligne : dépôt de données privé imranakki/tableaux-nutritionnels-photos,
-envoi toutes les 2 min (variable DEPOT_PHOTOS et secret HF_TOKEN du Space). Corriger les boîtes : annoter.py.
