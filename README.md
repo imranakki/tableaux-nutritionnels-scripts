@@ -134,7 +134,13 @@ python demo/web/app.py                  # puis ouvrir http://localhost:8000
 
 La page ouvre la webcam, dessine la boîte YOLO (orange) et les coins (vert) en direct, montre le tableau redressé
 par notre DLT et les valeurs lues par EasyOCR. Boutons : lire (O), lecture auto (A), garder la photo pour
-l'évaluation (S, dans mes_photos/), importer une photo, choix du modèle (E1 ou E3). Le navigateur n'ouvre la
+l'évaluation (S, dans mes_photos/), importer une photo, choix du modèle (E1 ou E3). Jusqu'à 6 tableaux par image : chacun
+est numéroté, redressé et lu. La lecture montre toutes les lignes d'un tableau canadien (portion, calories,
+12 nutriments, vitamines lues) avec quantité et % de la valeur quotidienne.
+
+Téléphone comme caméra : sur le PC, « Utiliser mon téléphone » affiche un code QR. Le téléphone l'ouvre, filme,
+et le PC montre ses images, les boîtes et les lectures en direct (« Lire » sur le PC lance la lecture sur le
+téléphone). Le téléphone n'ouvre sa caméra qu'en https : utilisez le site hébergé. Le navigateur n'ouvre la
 webcam que sur localhost ou en https : ouvrez la page sur l'ordinateur qui fait tourner le serveur.
 
 Chaîne : correction de la distorsion (calibration), YOLO, coins (Canny puis Harris), redressement par notre DLT,

@@ -238,6 +238,108 @@ def extraire_valeurs(resultats):
     return valeurs
 
 
+# Lignes d'un tableau canadien, dans l'ordre réglementaire : (clé, nom affiché, sous-ligne, libellés sans accent)
+LIGNES = [
+    ("portion", "Portion", False, [r"portion", r"serving", r"pour \d"]),
+    ("calories", "Calories", False, [r"calories?", r"energie", r"energy"]),
+    ("lipides", "Lipides", False, [r"lipides?", r"fat", r"matieres grasses"]),
+    ("satures", "saturés", True, [r"satur\w*", r"sabrat\w*"]),
+    ("trans", "trans", True, [r"trans", r"tans"]),
+    ("glucides", "Glucides", False, [r"glucides?", r"carbohydrates?"]),
+    ("fibres", "Fibres", True, [r"fibres?", r"fiber"]),
+    ("sucres", "Sucres", True, [r"sucres?", r"sugars?"]),
+    ("proteines", "Protéines", False, [r"proteines?", r"proteins?"]),
+    ("cholesterol", "Cholestérol", False, [r"cholesterol"]),
+    ("sodium", "Sodium", False, [r"sodium"]),
+    ("potassium", "Potassium", False, [r"potassium"]),
+    ("calcium", "Calcium", False, [r"calcium"]),
+    ("fer", "Fer", False, [r"fer", r"iron"]),
+]
+EXTRAS = [("vitamine a", "Vitamine A", r"vitamin[e]? a"), ("vitamine c", "Vitamine C", r"vitamin[e]? c"),
+          ("vitamine d", "Vitamine D", r"vitamin[e]? d"), ("magnesium", "Magnésium", r"magnesium"),
+          ("phosphore", "Phosphore", r"phosphor\w*"), ("zinc", "Zinc", r"zinc")]
+# ordre de recherche : les sous-lignes d'abord (« saturés » contient souvent « lipides » sur la même ligne)
+_ORDRE = sorted(range(len(LIGNES)), key=lambda i: not LIGNES[i][2])
+_QUANTITE = re.compile(r"(\d+(?:[.,]\d+)?)\s*(kcal|cal|kj|mg|mcg|µg|ug|g|ml)?(?![\d%])", re.I)
+_POURCENT = re.compile(r"(\d+(?:[.,]\d+)?)\s*%")
+
+
+def _cle_ligne(texte):
+    t = sans_accent(texte)
+    for i in _ORDRE:
+        cle, nom, sous, motifs = LIGNES[i]
+        if any(re.search(rf"\b{m}\b", t) for m in motifs):
+            return cle, nom, sous
+    for cle, nom, motif in EXTRAS:
+        if re.search(rf"\b{motif}\b", t):
+            return cle, nom, False
+    return None
+
+
+def _quantite(reste, cle):
+    reste = _POURCENT.sub(" ", reste)
+    if cle not in ("calories", "portion"):
+        reste = re.sub(r"(\d)\s+9\b", r"\1 g", reste)          # « 33 9 » : le « g » lu comme un 9
+    for nombre, unite in _QUANTITE.findall(reste):
+        unite = unite.lower()
+        if not unite and cle not in ("calories", "portion") and len(nombre) >= 2 and nombre.endswith("9"):
+            nombre, unite = nombre[:-1].rstrip(".,"), "g"            # « 59 » : 5 g
+        if nombre:
+            return f"{nombre.replace(',', '.')} {unite}".strip()
+    return ""
+
+
+def lignes_tableau(resultats):
+    """Toutes les lignes d'un tableau canadien (portion, calories, 12 nutriments, vitamines lues) avec quantité
+    et % de la valeur quotidienne. Une ligne non lue garde des champs vides.
+
+    Les mots dont le centre vertical est à moins d'une demi-hauteur de texte forment une ligne. Une ligne de
+    nombres seuls complète la ligne d'au-dessus. Sert à l'affichage : l'évaluation de l'OCR garde extraire_valeurs.
+    """
+    mots = []
+    for boite, texte, conf in resultats:
+        b = np.array(boite, float)
+        mots.append({"t": texte.strip(), "x": b[:, 0].min(), "y": b[:, 1].mean(), "h": b[:, 1].max() - b[:, 1].min()})
+    trouvees = {}
+    if mots:
+        hauteur = float(np.median([m["h"] for m in mots])) or 1.0
+        groupes = []
+        for m in sorted(mots, key=lambda m: m["y"]):
+            if groupes and abs(m["y"] - groupes[-1]["y"]) < 0.5 * hauteur:
+                groupes[-1]["mots"].append(m)
+                groupes[-1]["y"] = np.mean([o["y"] for o in groupes[-1]["mots"]])
+            else:
+                groupes.append({"y": m["y"], "mots": [m]})
+        derniere = None
+        for g in groupes:
+            texte = " ".join(o["t"] for o in sorted(g["mots"], key=lambda o: o["x"]) if o["t"])
+            debut = re.search(r"\d", texte)
+            libelle, reste = (texte[:debut.start()], texte[debut.start():]) if debut else (texte, "")
+            ligne = _cle_ligne(libelle) if libelle.strip(" :.-/|_") else None
+            if ligne is None:
+                if derniere and not libelle.strip(" :.-/|_") and reste:      # nombres seuls : ligne d'au-dessus
+                    d = trouvees[derniere]
+                    d["quantite"] = d["quantite"] or _quantite(reste, derniere)
+                    pc = _POURCENT.findall(reste)
+                    d["vq"] = d["vq"] or (f"{pc[-1]} %" if pc else "")
+                continue
+            cle, nom, sous = ligne
+            derniere = cle
+            if cle in trouvees and trouvees[cle]["quantite"]:
+                continue
+            if cle == "portion":     # « Serving Size 1 bun (63 g) » : du libellé jusqu'à la parenthèse fermante
+                m = re.search(r"(?i)(?:serving size|serving|portion|pour)\s*(.*?\))", texte)
+                quantite = re.sub(r"(\d)\s*9\)", r"\1 g)", m.group(1) if m else reste).strip(" :")
+            else:
+                quantite = _quantite(reste, cle)
+            pc = _POURCENT.findall(reste)
+            trouvees[cle] = {"cle": cle, "nom": nom, "sous": sous, "quantite": quantite,
+                             "vq": f"{pc[-1]} %" if pc else ""}
+    lignes = [trouvees.get(cle, {"cle": cle, "nom": nom, "sous": sous, "quantite": "", "vq": ""})
+              for cle, nom, sous, _ in LIGNES]
+    return lignes + [trouvees[cle] for cle, _, _ in EXTRAS if cle in trouvees]
+
+
 def distance_edition(a, b):
     """Distance de Levenshtein : nombre minimal d'insertions, suppressions et substitutions de caractères."""
     precedente = list(range(len(b) + 1))

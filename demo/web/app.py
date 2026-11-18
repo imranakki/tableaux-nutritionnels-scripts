@@ -5,7 +5,7 @@
     python demo/web/app.py --cpu                   # sans GPU (plus lent)
 
 Chaîne par image : correction de la distorsion (si calibration.npz existe, voir demo/calibrer.py), YOLO,
-coins (Canny puis Harris), redressement par notre DLT. La lecture EasyOCR (environ 1,5 s) passe par une
+coins (Canny puis Harris), redressement par notre DLT, pour chaque tableau de l'image. La lecture EasyOCR (environ 1,5 s) passe par une
 route à part : la détection continue pendant la lecture.
 
 Le navigateur n'ouvre la webcam que sur http://localhost ou en https : ouvrez la page sur l'ordinateur qui
@@ -17,6 +17,7 @@ Hébergement (Docker, Hugging Face Spaces) : `gunicorn "app:creer_app()"`, régl
 import argparse
 import base64
 import os
+import re
 import sys
 import threading
 import time
@@ -24,11 +25,11 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, Response, jsonify, request, send_from_directory
 
 RACINE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(RACINE / "src"))
-from pipeline import extraire_valeurs, lire_redresse, redresser, trouver_coins  # noqa: E402
+from pipeline import extraire_valeurs, lignes_tableau, lire_redresse, redresser, trouver_coins  # noqa: E402
 
 ICI = Path(__file__).resolve().parent
 app = Flask(__name__, static_folder=str(ICI / "static"), static_url_path="/static")
@@ -36,6 +37,12 @@ ETAT = {"modele": None, "nom": None, "conf": 0.6, "imgsz": 1024, "gpu": True, "c
         "photos": True, "dossier_modeles": RACINE / "modeles"}
 VERROU_YOLO = threading.Lock()     # Ultralytics n'est pas sûr entre fils : une prédiction à la fois
 VERROU_OCR = threading.Lock()
+# Téléphone relié : le téléphone envoie ses images avec ?session=CODE, le PC lit la dernière image et les
+# résultats par /api/session/CODE. En mémoire : un seul processus gunicorn (-w 1).
+SESSIONS = {}
+VERROU_SESSIONS = threading.Lock()
+CODE_SESSION = re.compile(r"^[A-Za-z0-9]{6,16}$")
+MAX_TABLEAUX = 6                   # au-delà, la lecture devient trop longue (environ 1 s par tableau sur GPU)
 
 
 def charger(poids):
@@ -68,18 +75,37 @@ def en_jpeg(img, largeur_max=700):
 
 
 def detecter(img):
-    """YOLO, puis coins et redressement sur la boîte la plus sûre. None si aucun tableau."""
+    """YOLO, puis coins et redressement de chaque tableau (du plus sûr au moins sûr, MAX_TABLEAUX au plus).
+    Rend la liste des détections et la liste des images redressées (vides si aucun tableau)."""
     with VERROU_YOLO:
         r = ETAT["modele"].predict(img, imgsz=ETAT["imgsz"], conf=ETAT["conf"], verbose=False,
-                                   device=None if ETAT["gpu"] else "cpu")[0]
-    if not len(r.boxes):
-        return None, None
-    i = int(r.boxes.conf.argmax())
-    boite = r.boxes.xyxy[i].cpu().numpy()
-    coins, methode = trouver_coins(img, boite)
-    redresse, _ = redresser(img, coins)
-    return {"boite": [round(float(v), 1) for v in boite], "conf": round(float(r.boxes.conf[i]), 3),
-            "coins": np.asarray(coins, float).round(1).tolist(), "methode": methode}, redresse
+                                   max_det=MAX_TABLEAUX, device=None if ETAT["gpu"] else "cpu")[0]
+    dets, redresses = [], []
+    for i in r.boxes.conf.argsort(descending=True).tolist():
+        boite = r.boxes.xyxy[i].cpu().numpy()
+        coins, methode = trouver_coins(img, boite)
+        redresse, _ = redresser(img, coins)
+        dets.append({"boite": [round(float(v), 1) for v in boite], "conf": round(float(r.boxes.conf[i]), 3),
+                     "coins": np.asarray(coins, float).round(1).tolist(), "methode": methode})
+        redresses.append(redresse)
+    return dets, redresses
+
+
+def session(creer=True):
+    """La session du téléphone nommée dans ?session=, ou None. Oublie les sessions de plus de 15 min."""
+    code = request.args.get("session", "")
+    if not CODE_SESSION.match(code):
+        return None
+    with VERROU_SESSIONS:
+        maintenant = time.time()
+        for c in [c for c, v in SESSIONS.items() if maintenant - v["t"] > 900]:
+            del SESSIONS[c]
+        if code not in SESSIONS:
+            if not creer or len(SESSIONS) >= 100:
+                return None
+            SESSIONS[code] = {"t": maintenant, "vu": 0.0, "n": 0, "nl": 0, "image": None, "resultat": None,
+                              "lecture": None, "demande": False}
+        return SESSIONS[code]
 
 
 @app.get("/")
@@ -111,29 +137,82 @@ def route_detecter():
         img = decoder(request.get_data())
     except ValueError as e:
         return jsonify(erreur=str(e)), 400
-    det, redresse = detecter(img)
-    reponse = {"largeur": img.shape[1], "hauteur": img.shape[0], "detection": det}
-    if det is not None and request.args.get("redresse") == "1":
-        reponse["redresse"] = en_jpeg(redresse, 500)
-    reponse["ms"] = round((time.perf_counter() - t) * 1000)
+    dets, redresses = detecter(img)
+    s = session()
+    if request.args.get("redresse") == "1" or s is not None:
+        for d, red in zip(dets, redresses):
+            d["redresse"] = en_jpeg(red, 500)
+    reponse = dict(largeur=img.shape[1], hauteur=img.shape[0], detections=dets,
+                   ms=round((time.perf_counter() - t) * 1000))
+    if s is not None:                    # image et résultats pour l'écran du PC, demande de lecture pour le téléphone
+        with VERROU_SESSIONS:
+            s.update(t=time.time(), vu=time.time(), image=en_jpeg(img, 960), resultat=reponse, n=s["n"] + 1)
+            reponse = dict(reponse, lire=s["demande"])
+            s["demande"] = False
     return jsonify(reponse)
 
 
 @app.post("/api/lire")
 def route_lire():
+    """Lit chaque tableau détecté : valeurs et nombre de mots par tableau."""
     t = time.perf_counter()
     try:
         img = decoder(request.get_data())
     except ValueError as e:
         return jsonify(erreur=str(e)), 400
-    det, redresse = detecter(img)
-    if det is None:
-        return jsonify(largeur=img.shape[1], hauteur=img.shape[0], detection=None, valeurs={},
-                       ms=round((time.perf_counter() - t) * 1000))
-    with VERROU_OCR:
-        res, mots = lire_redresse(redresse, ETAT["gpu"])
-    return jsonify(largeur=img.shape[1], hauteur=img.shape[0], detection=det, redresse=en_jpeg(redresse),
-                   valeurs=extraire_valeurs(res), mots=int(mots), ms=round((time.perf_counter() - t) * 1000))
+    dets, redresses = detecter(img)
+    for d, red in zip(dets, redresses):
+        with VERROU_OCR:
+            res, mots = lire_redresse(red, ETAT["gpu"])
+        d.update(redresse=en_jpeg(red), valeurs=extraire_valeurs(res), lignes=lignes_tableau(res), mots=int(mots))
+    reponse = dict(largeur=img.shape[1], hauteur=img.shape[0], detections=dets,
+                   ms=round((time.perf_counter() - t) * 1000))
+    s = session()
+    if s is not None:
+        with VERROU_SESSIONS:
+            s.update(t=time.time(), lecture=reponse, nl=s["nl"] + 1)
+    return jsonify(reponse)
+
+
+@app.get("/api/session")
+def route_session():
+    """Pour le PC : état du téléphone, dernière image et résultats s'ils sont plus récents que n et nl."""
+    s = session(creer=True)
+    if s is None:
+        return jsonify(erreur="code de session invalide"), 400
+    n, nl = request.args.get("n", type=int, default=-1), request.args.get("nl", type=int, default=-1)
+    with VERROU_SESSIONS:
+        s["t"] = time.time()
+        reponse = {"connecte": time.time() - s["vu"] < 5, "n": s["n"], "nl": s["nl"]}
+        if s["n"] != n and s["image"]:
+            reponse.update(image=s["image"], resultat=s["resultat"])
+        if s["nl"] != nl and s["lecture"]:
+            reponse["lecture"] = s["lecture"]
+    return jsonify(reponse)
+
+
+@app.post("/api/session/lire")
+def route_session_lire():
+    """Le PC demande une lecture : le téléphone la lance à sa prochaine image."""
+    s = session(creer=False)
+    if s is None:
+        return jsonify(erreur="téléphone non relié"), 404
+    with VERROU_SESSIONS:
+        s["demande"] = True
+    return jsonify(ok=True)
+
+
+@app.get("/api/qr")
+def route_qr():
+    """Code QR (SVG) de l'adresse que le téléphone doit ouvrir."""
+    import io
+    import segno
+    texte = request.args.get("texte", "")[:300]
+    if not texte.startswith(("http://", "https://")):
+        return jsonify(erreur="adresse attendue"), 400
+    tampon = io.BytesIO()
+    segno.make(texte, error="m").save(tampon, kind="svg", scale=6, border=2, dark="#111", light="#fff")
+    return Response(tampon.getvalue(), mimetype="image/svg+xml")
 
 
 @app.post("/api/photo")

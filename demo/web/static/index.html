@@ -55,6 +55,25 @@
   .redresse { min-height: 160px; display: grid; place-items: center; border: 1px dashed var(--ligne);
               border-radius: 8px; overflow: hidden; color: var(--doux); font-size: 13px; text-align: center; }
   .redresse img { width: 100%; max-height: 42vh; object-fit: contain; display: block; }
+  .redresse.plusieurs { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px;
+                        place-items: stretch; border: 0; min-height: 0; }
+  .redresse figure { margin: 0; border: 1px solid var(--ligne); border-radius: 8px; overflow: hidden; }
+  .redresse.plusieurs img { max-height: 26vh; }
+  .redresse figcaption { font-size: 12px; padding: 3px 8px; color: var(--doux); border-top: 1px solid var(--ligne); }
+  .bloc + .bloc { margin-top: 14px; }
+  h3 { font-size: 13px; margin: 0 0 2px; font-weight: 600; }
+  th { font-size: 12px; font-weight: 500; color: var(--doux); text-align: right; padding: 0 0 4px; }
+  th:first-child { text-align: left; }
+  td.vq { text-align: right; width: 56px; color: var(--doux); }
+  .tel { display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: center; }
+  .tel img { width: 168px; height: 168px; border-radius: 8px; background: #fff; display: block; }
+  .tel p { margin: 0 0 8px; font-size: 13px; color: var(--doux); }
+  .tel code { font: 600 15px ui-monospace, monospace; color: var(--texte); letter-spacing: .08em; }
+  .tel a { color: var(--accent); word-break: break-all; font-size: 12px; }
+  .pastille { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--doux); margin-right: 6px; }
+  .pastille.ok { background: var(--coins); }
+  .bandeau { background: var(--accent); color: var(--accent-texte); padding: 8px 20px; font-size: 14px; font-weight: 600; }
+  @media (max-width: 520px) { .tel { grid-template-columns: 1fr; justify-items: center; text-align: center; } }
   table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   td { padding: 7px 0; border-bottom: 1px solid var(--ligne); }
   td.v { text-align: right; font-weight: 600; }
@@ -78,6 +97,7 @@
   </div>
 </header>
 
+<div class="bandeau" id="bandeau" hidden></div>
 <main>
   <div class="carte">
     <div class="scene" id="scene">
@@ -93,22 +113,37 @@
       <button id="auto" aria-pressed="false" disabled>Lecture auto<kbd>A</kbd></button>
       <button id="photoBtn" disabled>Garder la photo<kbd>S</kbd></button>
       <label class="bouton">Importer une photo<input type="file" id="fichier" accept="image/*"></label>
+      <button id="telBtn">Utiliser mon téléphone</button>
     </div>
   </div>
 
   <div class="panneau">
+    <section class="carte" id="telPanneau" hidden>
+      <h2>Téléphone</h2>
+      <div class="tel">
+        <img id="qr" alt="Code QR à scanner avec le téléphone">
+        <div>
+          <p>Scannez le code avec l'appareil photo du téléphone, puis touchez « Démarrer la caméra » sur le téléphone.
+            Les images et les lectures s'affichent ici.</p>
+          <p>Code <code id="telCode"></code></p>
+          <p><span class="pastille" id="telPastille"></span><span id="telEtat">En attente du téléphone…</span></p>
+          <a id="telLien" target="_blank" rel="noopener"></a>
+        </div>
+      </div>
+    </section>
     <section class="carte">
-      <h2>Tableau redressé</h2>
+      <h2>Tableaux redressés</h2>
       <div class="redresse" id="redresse">Aucun tableau détecté</div>
     </section>
     <section class="carte">
       <h2>Valeurs lues</h2>
-      <table><tbody id="valeurs"></tbody></table>
+      <div id="valeurs"></div>
       <p class="info" id="info" role="status" aria-live="polite"></p>
     </section>
     <section class="carte detail">
       <h2>Détection</h2>
       <dl>
+        <dt>Tableaux</dt><dd id="dNb">–</dd>
         <dt>Confiance</dt><dd id="dConf">–</dd>
         <dt>Coins</dt><dd id="dCoins">–</dd>
         <dt>Temps serveur</dt><dd id="dMs">–</dd>
@@ -116,28 +151,45 @@
     </section>
   </div>
 </main>
-<footer>Boîte orange : détection YOLO. Contour vert : coins trouvés, envoyés à notre DLT pour redresser le tableau.
+<footer>Boîte orange numérotée : un tableau détecté par YOLO (jusqu'à 6 par image). Contour vert : coins trouvés, envoyés à notre DLT pour redresser le tableau.
   Les valeurs sont celles lues par l'OCR : vérifiez-les sur l'emballage.</footer>
 
 <script>
 const NOMS = [["energy-kcal", "Calories", "kcal"], ["fat", "Lipides", "g"], ["saturated-fat", "dont saturés", "g", 1],
   ["carbohydrates", "Glucides", "g"], ["fiber", "Fibres", "g", 1], ["sugars", "Sucres", "g", 1],
   ["proteins", "Protéines", "g"], ["sodium", "Sodium", "mg"]];
+const VIDES = [["Portion"], ["Calories"], ["Lipides"], ["saturés", 1], ["trans", 1], ["Glucides"], ["Fibres", 1],
+  ["Sucres", 1], ["Protéines"], ["Cholestérol"], ["Sodium"], ["Potassium"], ["Calcium"], ["Fer"]]
+  .map(([nom, sous]) => ({nom, sous, quantite: "", vq: ""}));
 const $ = id => document.getElementById(id);
 const video = $("video"), photo = $("photo"), dessin = $("dessin"), ctx = dessin.getContext("2d");
 let flux = null, enMarche = false, auto = false, lectureEnCours = false, derniereLecture = 0, dernierRedresse = 0;
 let derniere = null, ips = 0, tPrec = 0, photosPermises = true;
+// Téléphone relié : ?session=CODE dans l'adresse = ce navigateur est la caméra ; sinon, le PC peut afficher un code QR
+const SESSION_TEL = (new URLSearchParams(location.search).get("session") || "").replace(/[^A-Za-z0-9]/g, "");
+const avecSession = url => SESSION_TEL ? `${url}&session=${SESSION_TEL}` : url;
+let ecranPC = null;      // {code, n, nl, actif} quand le PC affiche les images du téléphone
 
 function info(t, erreur = false) { $("info").textContent = t; $("info").classList.toggle("erreur", erreur); }
 
-function afficherValeurs(v) {
-  $("valeurs").innerHTML = NOMS.map(([cle, nom, unite, sous]) => {
-    let x = v && v[cle];
-    const lu = x !== undefined && x !== null;
-    if (lu && cle === "sodium") x = Math.round(x * 1000);
-    return `<tr><td class="${sous ? "sous" : ""}">${nom}</td>` +
-           `<td class="v ${lu ? "" : "manque"}">${lu ? `${x} ${unite}` : "–"}</td></tr>`;
-  }).join("");
+function tableValeurs(d) {
+  // toutes les lignes du tableau lu (portion, calories, nutriments, vitamines) ; ancien format : 8 valeurs
+  const lignes = !d ? VIDES : d.lignes ? d.lignes : NOMS.map(([cle, nom, unite, sous]) => {
+    let x = d && d.valeurs && d.valeurs[cle];
+    if (x !== undefined && x !== null && cle === "sodium") x = Math.round(x * 1000);
+    return {nom, sous, quantite: x !== undefined && x !== null ? `${x} ${unite}` : "", vq: ""};
+  });
+  const echap = t => String(t).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+  return `<table><thead><tr><th>Élément</th><th>Quantité</th><th>% VQ</th></tr></thead><tbody>` +
+    lignes.map(l => `<tr><td class="${l.sous ? "sous" : ""}">${echap(l.nom)}</td>` +
+      `<td class="v ${l.quantite ? "" : "manque"}">${l.quantite ? echap(l.quantite) : "–"}</td>` +
+      `<td class="vq">${l.vq ? echap(l.vq) : "–"}</td></tr>`).join("") + "</tbody></table>";
+}
+
+function afficherValeurs(dets) {
+  if (!dets || !dets.length) { $("valeurs").innerHTML = tableValeurs(null); return; }
+  $("valeurs").innerHTML = dets.map((d, i) => `<div class="bloc">` +
+    (dets.length > 1 ? `<h3>Tableau ${i + 1}</h3>` : "") + tableValeurs(d) + `</div>`).join("");
 }
 
 async function chargerEtat() {
@@ -170,57 +222,74 @@ function dessiner(r) {
   dessin.width = rect.width * dpr; dessin.height = rect.height * dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, rect.width, rect.height);
-  if (!r || !r.detection) return;
+  if (!r || !r.detections || !r.detections.length) return;
   // l'image est affichée en « contain » : même échelle sur les deux axes, centrée
   const f = Math.min(rect.width / r.largeur, rect.height / r.hauteur);
   const ox = (rect.width - r.largeur * f) / 2, oy = (rect.height - r.hauteur * f) / 2;
   const P = ([x, y]) => [ox + x * f, oy + y * f];
-  const [x0, y0, x1, y1] = r.detection.boite;
-  ctx.lineWidth = 2; ctx.strokeStyle = getComputedStyle(document.body).getPropertyValue("--boite");
-  ctx.strokeRect(...P([x0, y0]), (x1 - x0) * f, (y1 - y0) * f);
-  ctx.lineWidth = 3; ctx.strokeStyle = getComputedStyle(document.body).getPropertyValue("--coins");
-  ctx.beginPath(); r.detection.coins.forEach((p, i) => ctx[i ? "lineTo" : "moveTo"](...P(p))); ctx.closePath(); ctx.stroke();
-  const etiquette = `tableau ${(r.detection.conf * 100).toFixed(0)} %`;
-  const [lx, ly] = P([x0, y0]);
+  const style = getComputedStyle(document.body), plusieurs = r.detections.length > 1;
   ctx.font = "600 13px system-ui, sans-serif";
-  const lw = ctx.measureText(etiquette).width + 12;
-  ctx.fillStyle = "rgba(0,0,0,.7)"; ctx.fillRect(lx, Math.max(0, ly - 22), lw, 20);
-  ctx.fillStyle = "#fff"; ctx.fillText(etiquette, lx + 6, Math.max(14, ly - 7));
+  r.detections.forEach((d, i) => {
+    const [x0, y0, x1, y1] = d.boite;
+    ctx.lineWidth = 2; ctx.strokeStyle = style.getPropertyValue("--boite");
+    ctx.strokeRect(...P([x0, y0]), (x1 - x0) * f, (y1 - y0) * f);
+    ctx.lineWidth = 3; ctx.strokeStyle = style.getPropertyValue("--coins");
+    ctx.beginPath(); d.coins.forEach((p, j) => ctx[j ? "lineTo" : "moveTo"](...P(p))); ctx.closePath(); ctx.stroke();
+    const etiquette = `${plusieurs ? `${i + 1} · ` : ""}tableau ${(d.conf * 100).toFixed(0)} %`;
+    const [lx, ly] = P([x0, y0]);
+    const lw = ctx.measureText(etiquette).width + 12;
+    ctx.fillStyle = "rgba(0,0,0,.7)"; ctx.fillRect(lx, Math.max(0, ly - 22), lw, 20);
+    ctx.fillStyle = "#fff"; ctx.fillText(etiquette, lx + 6, Math.max(14, ly - 7));
+  });
 }
 
+const METHODES = {canny: "Canny", harris: "Harris", boite: "boîte"};
+
 function majDetail(r) {
-  const d = r && r.detection;
-  $("dConf").textContent = d ? `${(d.conf * 100).toFixed(0)} %` : "aucun tableau";
-  $("dCoins").textContent = d ? {canny: "Canny (contour fermé)", harris: "Harris (coins forts)", boite: "coins de la boîte"}[d.methode] || d.methode : "–";
+  const dets = (r && r.detections) || [], n = dets.length;
+  $("dNb").textContent = r ? (n ? String(n) : "aucun") : "–";
+  $("dConf").textContent = n ? dets.map(d => `${(d.conf * 100).toFixed(0)} %`).join(", ") : "–";
+  $("dCoins").textContent = n ? dets.map(d => METHODES[d.methode] || d.methode).join(", ") : "–";
   $("dMs").textContent = r ? `${r.ms} ms` : "–";
-  if (r && r.redresse) { $("redresse").innerHTML = `<img alt="Tableau redressé" src="${r.redresse}">`; dernierRedresse = performance.now(); }
-  else if (!d && performance.now() - dernierRedresse > 1500) $("redresse").textContent = "Aucun tableau détecté";
+  if (n && dets[0].redresse) {
+    $("redresse").classList.toggle("plusieurs", n > 1);
+    $("redresse").innerHTML = n === 1 ? `<img alt="Tableau redressé" src="${dets[0].redresse}">` :
+      dets.map((d, i) => `<figure><img alt="Tableau ${i + 1} redressé" src="${d.redresse}">` +
+                         `<figcaption>Tableau ${i + 1}</figcaption></figure>`).join("");
+    dernierRedresse = performance.now();
+  } else if (!n && performance.now() - dernierRedresse > 1500) {
+    $("redresse").classList.remove("plusieurs"); $("redresse").textContent = "Aucun tableau détecté";
+  }
 }
 
 async function boucle() {
   if (!enMarche) return;
   try {
     const avecImage = performance.now() - dernierRedresse > 400;
-    const r = await (await fetch(`/api/detecter?camera=1&redresse=${avecImage ? 1 : 0}`, {method: "POST", body: await capturer()})).json();
+    const r = await (await fetch(avecSession(`/api/detecter?camera=1&redresse=${avecImage ? 1 : 0}`), {method: "POST", body: await capturer()})).json();
     if (!enMarche) return;
     derniere = r; dessiner(r); majDetail(r);
     const t = performance.now(); if (tPrec) ips = 0.85 * ips + 0.15 * 1000 / (t - tPrec); tPrec = t;
     $("vitesse").textContent = `${ips.toFixed(1)} img/s`;
-    if (auto && r.detection && !lectureEnCours && t - derniereLecture > 2500) lire();
+    if (r.lire && !lectureEnCours) lire();
+    if (auto && r.detections.length && !lectureEnCours && t - derniereLecture > 2500) lire();
   } catch (e) { info("Serveur injoignable : " + e.message, true); await new Promise(ok => setTimeout(ok, 1000)); }
   requestAnimationFrame(boucle);
 }
 
 async function lire() {
+  if (ecranPC) { demanderLecture(); return; }
   if (lectureEnCours || (photo.hidden && !enMarche)) return;
   lectureEnCours = true; derniereLecture = performance.now(); info("Lecture en cours…");
   try {
-    const r = await (await fetch(`/api/lire?camera=${photo.hidden ? 1 : 0}`, {method: "POST", body: await capturer(1600)})).json();
-    if (!r.detection) { info("Aucun tableau détecté sur cette image."); return; }
+    const r = await (await fetch(avecSession(`/api/lire?camera=${photo.hidden ? 1 : 0}`), {method: "POST", body: await capturer(1600)})).json();
+    if (!r.detections.length) { info("Aucun tableau détecté sur cette image."); return; }
     if (!photo.hidden) { dessiner(r); }
-    majDetail(r); afficherValeurs(r.valeurs);
-    const n = Object.keys(r.valeurs).length;
-    info(n ? `${n} valeurs lues en ${(r.ms / 1000).toFixed(1)} s` : "Tableau trouvé, mais aucune valeur lisible. Approchez-vous ou évitez les reflets.");
+    majDetail(r); afficherValeurs(r.detections);
+    const n = r.detections.reduce((s, d) => s + (d.lignes ? d.lignes.filter(l => l.quantite || l.vq).length
+                                                          : Object.keys(d.valeurs).length), 0), t = r.detections.length;
+    const quoi = t > 1 ? ` sur ${t} tableaux` : "";
+    info(n ? `${n} lignes lues${quoi} en ${(r.ms / 1000).toFixed(1)} s` : "Tableau trouvé, mais aucune valeur lisible. Approchez-vous ou évitez les reflets.");
   } catch (e) { info("Échec de la lecture : " + e.message, true); }
   finally { lectureEnCours = false; }
 }
@@ -249,6 +318,80 @@ async function garderPhoto() {
   info(r.fichier ? `Photo gardée : ${r.fichier} (${r.total} au total)` : r.erreur, !r.fichier);
 }
 
+// ---- PC : afficher les images du téléphone
+function nouveauCode() {
+  const a = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789", v = crypto.getRandomValues(new Uint8Array(8));
+  return Array.from(v, x => a[x % a.length]).join("");
+}
+
+async function relierTelephone() {
+  if (ecranPC) { delierTelephone(); return; }
+  if (enMarche) arreter();
+  const code = nouveauCode(), lien = `${location.origin}${location.pathname}?session=${code}`;
+  ecranPC = {code, n: -1, nl: -1, auto: 0};
+  $("qr").src = `/api/qr?texte=${encodeURIComponent(lien)}`;
+  $("telCode").textContent = code; $("telLien").href = lien; $("telLien").textContent = lien;
+  $("telPanneau").hidden = false; $("telBtn").textContent = "Délier le téléphone";
+  $("telBtn").setAttribute("aria-pressed", "true");
+  ["lire", "auto"].forEach(id => $(id).disabled = false);
+  $("camera").disabled = true; $("vide").querySelector("strong").textContent = "En attente du téléphone";
+  if (["localhost", "127.0.0.1"].includes(location.hostname))
+    info("Le téléphone ne peut pas joindre localhost : utilisez l'adresse https du site hébergé.", true);
+  ecouterTelephone();
+}
+
+function delierTelephone() {
+  ecranPC = null; $("telPanneau").hidden = true; $("telBtn").textContent = "Utiliser mon téléphone";
+  $("telBtn").setAttribute("aria-pressed", "false"); $("camera").disabled = false;
+  $("vide").querySelector("strong").textContent = "Caméra arrêtée";
+  if (photo.hidden || !photo.src.startsWith("data:")) return;
+  photo.hidden = true; photo.removeAttribute("src"); $("vide").hidden = false; dessiner(null);
+  ["lire", "auto"].forEach(id => $(id).disabled = true);
+}
+
+async function ecouterTelephone() {
+  const e = ecranPC; if (!e) return;
+  try {
+    const r = await (await fetch(`/api/session?session=${e.code}&n=${e.n}&nl=${e.nl}`)).json();
+    if (ecranPC !== e) return;
+    $("telPastille").classList.toggle("ok", r.connecte);
+    $("telEtat").textContent = r.connecte ? "Téléphone relié" : (r.n > 0 ? "Téléphone en pause" : "En attente du téléphone…");
+    if (r.image) {
+      e.n = r.n; derniere = r.resultat;
+      photo.onload = () => { dessiner(derniere); };
+      photo.src = r.image; photo.hidden = false; video.hidden = true; $("vide").hidden = true;
+      majDetail(r.resultat);
+      const t = performance.now(); if (tPrec) ips = 0.85 * ips + 0.15 * 1000 / (t - tPrec); tPrec = t;
+      $("vitesse").textContent = `${ips.toFixed(1)} img/s`;
+      if (auto && r.resultat.detections.length && t - derniereLecture > 2500) demanderLecture();
+    }
+    if (r.lecture && e.nl !== r.nl) {
+      e.nl = r.nl; afficherLecture(r.lecture);
+    }
+  } catch (err) { info("Serveur injoignable : " + err.message, true); }
+  setTimeout(ecouterTelephone, 150);
+}
+
+async function demanderLecture() {
+  if (!ecranPC) return;
+  derniereLecture = performance.now(); info("Lecture demandée au téléphone…");
+  await fetch(`/api/session/lire?session=${ecranPC.code}`, {method: "POST"});
+}
+
+function afficherLecture(r) {
+  if (!r.detections.length) { info("Aucun tableau détecté sur cette image."); return; }
+  afficherValeurs(r.detections);
+  const n = r.detections.reduce((s, d) => s + (d.lignes || []).filter(l => l.quantite || l.vq).length, 0);
+  info(`${n} lignes lues${r.detections.length > 1 ? ` sur ${r.detections.length} tableaux` : ""} en ${(r.ms / 1000).toFixed(1)} s`);
+}
+
+if (SESSION_TEL) {        // ce navigateur sert de caméra au PC
+  $("bandeau").hidden = false;
+  $("bandeau").textContent = `Caméra du PC (code ${SESSION_TEL}) : touchez « Démarrer la caméra » et visez le tableau.`;
+  $("telBtn").remove();
+}
+
+$("telBtn") && ($("telBtn").onclick = relierTelephone);
 $("camera").onclick = () => enMarche ? arreter() : demarrer();
 $("lire").onclick = lire;
 $("auto").onclick = () => { auto = !auto; $("auto").setAttribute("aria-pressed", String(auto)); };
@@ -256,6 +399,7 @@ $("photoBtn").onclick = garderPhoto;
 $("fichier").onchange = ev => {
   const f = ev.target.files[0]; if (!f) return;
   if (enMarche) arreter();
+  if (ecranPC) delierTelephone();
   photo.onload = () => { $("vide").hidden = true; video.hidden = true; photo.hidden = false; $("lire").disabled = false; lire(); };
   photo.src = URL.createObjectURL(f); ev.target.value = "";
 };
@@ -267,7 +411,7 @@ document.addEventListener("keydown", ev => {
   if (k === "s" && $("photoBtn") && !$("photoBtn").disabled) garderPhoto();
 });
 window.addEventListener("resize", () => dessiner(derniere));
-afficherValeurs({}); chargerEtat().catch(() => info("Serveur injoignable", true));
+afficherValeurs([]); chargerEtat().catch(() => info("Serveur injoignable", true));
 </script>
 </body>
 </html>
